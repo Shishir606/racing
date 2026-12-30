@@ -28,7 +28,27 @@ export class Connection {
   private pingTimer = 0
   private readonly events: RoomEvents
 
-  constructor(events: RoomEvents) { this.events = events }
+  private lastHeard = 0
+
+  constructor(events: RoomEvents) {
+    this.events = events
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.wake() })
+  }
+
+  /** Phones freeze background pages, which often kills the connection without saying so. */
+  private wake() {
+    const { socket, code } = this
+    if (!code || socket?.readyState === WebSocket.CONNECTING) return
+    const rejoin = () => {
+      this.events.connection(false)
+      this.open({ type: 'join', name: this.name, code, key: this.key })
+    }
+    if (socket?.readyState !== WebSocket.OPEN) return rejoin()
+    this.trips.length = 0 // the page's clock may have stopped while it was frozen
+    this.syncClock(0)
+    const asked = performance.now()
+    setTimeout(() => { if (socket === this.socket && this.lastHeard < asked) rejoin() }, 2500)
+  }
 
   enter(name: string, code?: string) {
     this.name = name
@@ -53,6 +73,7 @@ export class Connection {
   }
 
   private receive(msg: ServerMessage) {
+    this.lastHeard = performance.now()
     if (msg.type === 'welcome') {
       this.code = msg.code
       this.events.connection(true)

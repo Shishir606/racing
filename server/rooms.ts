@@ -10,8 +10,8 @@ import { Race } from './race.ts'
 interface Player extends PlayerInfo { socket: WebSocket; key: string; loaded?: MapId }
 interface Room { code: string; players: Map<number, Player>; race: Race; emptyTimer?: NodeJS.Timeout; raceTimer?: NodeJS.Timeout }
 
-/** Empty rooms linger so a dropped player can reconnect with the same code. */
-const EMPTY_ROOM_MS = 60_000
+/** Empty rooms linger: a phone drops out while its owner is in another app sending the invite. */
+const EMPTY_ROOM_MS = 10 * 60_000
 const MAX_ROOMS = 500
 const HEARTBEAT_MS = 10_000
 /** Connections must enter a room promptly, and may not flood. The game sends about 20 messages a second. */

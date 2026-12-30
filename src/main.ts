@@ -3,6 +3,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CODE_LENGTH, type CarState, type MapId, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
 import { CarModel } from './carModel.ts'
+import { HANDHELD } from './device.ts'
 import { Effects } from './effects.ts'
 import { Minimap, el, formatTime, renderPlayers, setText } from './hud.ts'
 import { LapCounter } from './lap.ts'
@@ -10,6 +11,7 @@ import { MAPS } from './maps.ts'
 import { Connection, RemoteTimeline } from './net.ts'
 import { RaceHud } from './raceHud.ts'
 import { STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
+import { TouchControls } from './touch.ts'
 import { loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
 import { buildWorld } from './world.ts'
 
@@ -24,7 +26,7 @@ const effects = new Effects(scene)
 const minimap = new Minimap()
 
 // Draw in high dynamic range first, so bright things can glow before being fitted to the screen.
-const picture = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType })
+const picture = new THREE.WebGLRenderTarget(1, 1, { samples: HANDHELD ? 2 : 4, type: THREE.HalfFloatType })
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.1)
 const output = new OutputPass()
 output.renderToScreen = true
@@ -51,19 +53,25 @@ function loadMap(id: MapId) {
 }
 loadMap(mapId)
 
-const maxRatio = Math.min(devicePixelRatio, 2)
+// Phone screens are so dense that 1.5 already looks sharp, and it keeps them cool.
+const maxRatio = Math.min(devicePixelRatio, HANDHELD ? 1.5 : 2)
 let ratio = maxRatio
+let resized = true
 function resize() {
+  const { clientWidth, clientHeight } = renderer.domElement
   renderer.setPixelRatio(ratio)
-  renderer.setSize(innerWidth, innerHeight, false)
+  renderer.setSize(Math.max(1, clientWidth), Math.max(1, clientHeight), false)
   const { width, height } = renderer.domElement
   picture.setSize(width, height)
-  bloom.setSize(width, height)
-  camera.aspect = innerWidth / innerHeight
+  const glow = HANDHELD ? 0.5 : 1
+  bloom.setSize(width * glow, height * glow)
+  camera.aspect = width / height
   camera.updateProjectionMatrix()
 }
-addEventListener('resize', resize)
-resize()
+// Applied just before drawing: resizing clears the canvas, which would otherwise flash.
+new ResizeObserver(() => { resized = true }).observe(renderer.domElement)
+// Phones may take the graphics card away from a page in the background. Reflections are drawn, not loaded, so redo them.
+renderer.domElement.addEventListener('webglcontextrestored', () => loadMap(mapId))
 
 /**
  * Trade a little resolution for a steady frame rate on slower machines. A reduction is kept only
@@ -93,21 +101,34 @@ function keepSmooth(dt: number, now: number) {
 // ---------- Input ----------
 const held = new Set<string>()
 const DRIVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']
+const touch = new TouchControls()
+const canReset = () => !frozen(performance.now()) && !finished()
 addEventListener('keydown', (e) => {
   if (!me || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return
-  if (DRIVE_KEYS.includes(e.code)) { held.add(e.code); e.preventDefault() }
-  if (e.code === 'KeyR' && !e.repeat && !frozen(performance.now()) && !finished()) resetCar()
+  if (DRIVE_KEYS.includes(e.code)) { held.add(e.code); touch.show(false); e.preventDefault() }
+  if (e.code === 'KeyR' && !e.repeat && canReset()) resetCar()
 })
 addEventListener('keyup', (e) => held.delete(e.code))
-addEventListener('blur', () => held.clear())
+addEventListener('blur', () => { held.clear(); touch.release() })
 const down = (...codes: string[]) => (codes.some((c) => held.has(c)) ? 1 : 0)
-const readControls = (): Controls => ({
-  throttle: down('KeyW', 'ArrowUp'),
-  brake: down('KeyS', 'ArrowDown'),
-  steer: down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight'),
-  drift: held.has('Space'),
+function readControls(): Controls {
+  const thumbs = touch.read()
+  return {
+    throttle: down('KeyW', 'ArrowUp') || thumbs.throttle,
+    brake: down('KeyS', 'ArrowDown') || thumbs.brake,
+    steer: down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight') || thumbs.steer,
+    drift: held.has('Space') || thumbs.drift,
+  }
+}
+el('reset').addEventListener('click', () => { if (me && canReset()) resetCar() })
+// iPhones only allow this for videos, so the button appears only where it works.
+el('fullscreen').hidden = !document.fullscreenEnabled
+el('fullscreen').addEventListener('click', () => {
+  const change = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+  change.catch(() => {})
 })
+document.addEventListener('fullscreenchange', () => setText(el('fullscreen'), document.fullscreenElement ? 'Exit full screen' : 'Full screen'))
 
 // ---------- Players ----------
 interface Local { info: PlayerInfo; model: CarModel; body: CarBody; previous: CarBody; lastForward: number }
@@ -225,7 +246,7 @@ const connection = new Connection({
       el('hud').hidden = false
       ;(document.activeElement as HTMLElement | null)?.blur()
       snapCamera()
-      setTimeout(() => (el('help').style.opacity = '0'), 9000)
+      setTimeout(() => { for (const id of ['help', 'help-keys']) el(id).style.opacity = '0' }, 9000)
     }
   },
   race(next) {
@@ -278,12 +299,16 @@ el('menu-form').addEventListener('submit', (e) => {
   if (code.length === CODE_LENGTH) enter(code)
   else setText(el('error'), `Enter the ${CODE_LENGTH}-letter room code.`)
 })
+const canShare = HANDHELD && !!navigator.share
+const copyLabel = canShare ? 'Invite' : 'Copy link'
+setText(el('copy-text'), copyLabel)
 el('copy').addEventListener('click', async (e) => {
   ;(e.currentTarget as HTMLElement).blur() // so Space drifts instead of pressing the button
+  if (canShare) return navigator.share({ title: document.title, url: location.href }).catch(() => {}) // closed without sharing
   let text = 'Copied'
   try { await navigator.clipboard.writeText(location.href) } catch { text = 'Copy the address bar' }
   setText(el('copy-text'), text)
-  setTimeout(() => setText(el('copy-text'), 'Copy link'), 1800)
+  setTimeout(() => setText(el('copy-text'), copyLabel), 1800)
 })
 
 // ---------- Camera ----------
@@ -397,6 +422,7 @@ function frame(now: number) {
     const clock = racing ? now - goAt : finished() ? (myEntry()?.time ?? myFinish?.time ?? 0) : lap.count ? now - lap.startedAt : 0
     setText(el('time'), formatTime(Math.max(0, clock) / 1000))
     setText(el('best'), lap.best < Infinity ? formatTime(lap.best / 1000) : '–')
+    el('touch').hidden = el('tools').hidden = finished()
     raceHud.frame({
       toGo: racing ? goAt - now : -Infinity,
       place: racing ? racePlace(distance) : 0,
@@ -420,7 +446,10 @@ function frame(now: number) {
     minimap.move(id, other.info.slot, p.x, p.z, false)
   }
 
-  camera.fov = me ? view.fov : 55
+  if (resized) { resized = false; resize() }
+  // An upright phone is narrow, so open the view up until enough of the road fits across it.
+  const fov = me ? view.fov : 55, across = THREE.MathUtils.degToRad(fov * 0.75)
+  camera.fov = Math.max(fov, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(across / 2) / camera.aspect)))
   camera.updateProjectionMatrix()
   effects.update(dt, renderer.domElement.height, camera.fov)
   world.follow(focus, camera.position, me?.model.root)

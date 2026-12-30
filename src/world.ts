@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { HANDHELD } from './device.ts'
 import type { Theme } from './maps.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildScenery, buildSnowfall, canvasTexture, type GroundColor, type Terrain } from './scenery.ts'
@@ -300,7 +301,8 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
 
   const sun = new THREE.DirectionalLight(theme.sunColor, theme.sunIntensity)
   sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
+  const shadowSize = HANDHELD ? 2048 : 4096
+  sun.shadow.mapSize.set(shadowSize, shadowSize)
   const reach = 95
   Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 420 })
   sun.shadow.bias = -0.0005
@@ -309,7 +311,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
   // Tinted bounce light keeps shadows from turning sky blue.
   world.add(sun, sun.target, new THREE.HemisphereLight(...theme.ambient))
 
-  const anisotropy = renderer.capabilities.getMaxAnisotropy()
+  const anisotropy = Math.min(HANDHELD ? 4 : 16, renderer.capabilities.getMaxAnisotropy())
   const grass = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), theme.surface, theme.cliff && { low: theme.cliff[0], high: theme.cliff[1] })
   const terrain = terrainFor(theme), ground = groundColor(theme)
   const land = new THREE.Mesh(buildTerrain(theme, terrain, ground), grass)
@@ -328,7 +330,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
   if (beam) world.add(beam, beam.target)
 
   // Moving the shadow map in whole texels stops shadow edges from shimmering.
-  const texel = (reach * 2) / 4096
+  const texel = (reach * 2) / shadowSize
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), sunward).normalize()
   const up = new THREE.Vector3().crossVectors(sunward, right)
   const snapped = new THREE.Vector3()

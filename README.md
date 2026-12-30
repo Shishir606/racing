@@ -9,6 +9,9 @@ npm run dev      # play locally at http://localhost:5173
 npm test
 ```
 
+Phones work too, with on-screen steering and pedals. To try one on the same Wi-Fi, run
+`npm run dev -- --host` and open the "Network" address it prints.
+
 Run the production version locally at http://localhost:3000:
 
 ```bash

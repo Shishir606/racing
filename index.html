@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#141c28" />
     <title>Racing with friends</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏁</text></svg>" />
     <link rel="stylesheet" href="/src/style.css" />
@@ -22,7 +23,7 @@
           <button id="join" type="submit" class="quiet">Join</button>
         </div>
         <p id="error" role="alert"></p>
-        <p id="keyboard-note">You’ll need a computer with a keyboard to drive.</p>
+        <p id="turn-note">Turn your phone sideways for the best view.</p>
       </form>
     </main>
 
@@ -41,7 +42,13 @@
       <p id="place" hidden><b id="place-text"></b> <span id="place-total"></span></p>
       <svg id="map" aria-hidden="true"></svg>
       <section class="speed"><b id="speed">0</b><span>km/h</span></section>
-      <p id="help"><kbd>W A S D</kbd> or arrows to drive <kbd>Space</kbd> to drift <kbd>R</kbd> to reset</p>
+      <p id="help" class="for-touch">Slide your left thumb to steer</p>
+      <p id="help-keys" class="for-keys"><kbd>W A S D</kbd> or arrows to drive <kbd>Space</kbd> to drift <kbd>R</kbd> to reset</p>
+      <div id="touch" class="for-touch" aria-hidden="true">
+        <div id="steer"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg><i id="steer-knob"></i><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></div>
+        <div id="pedals"><b data-pedal="drift">Drift</b><b data-pedal="brake">Brake</b><b data-pedal="gas">Gas</b></div>
+      </div>
+      <div id="tools" class="for-touch"><button id="reset" type="button">Reset car</button><button id="fullscreen" type="button" hidden>Full screen</button></div>
       <section id="results" aria-labelledby="results-title" hidden>
         <h2 id="results-title"></h2>
         <table>

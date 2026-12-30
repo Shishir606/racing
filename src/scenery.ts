@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { HANDHELD } from './device.ts'
 import type { Theme } from './maps.ts'
 import { boulder, broadleaf, cactus, conifer, firTexture, grassTexture, leafTexture, tuft, type Plant } from './plants.ts'
 import { seeded } from './random.ts'
@@ -70,6 +71,7 @@ function forest(scene: THREE.Object3D, spots: Spot[], kinds: Plant[], map: THREE
 
 /** Grass along the track, thickest where the camera passes. It shrinks away in the distance. */
 function verges(scene: THREE.Object3D, terrain: Terrain, rand: () => number, ground: GroundColor, count: number, size: number, tone: number) {
+  if (HANDHELD) count *= 0.45
   const areas = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>()
   const q = new THREE.Quaternion(), scale = new THREE.Vector3(), at = new THREE.Vector3()
   for (let i = 0; i < count; i++) {
