@@ -28,6 +28,8 @@ const picture = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.Half
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.1)
 const output = new OutputPass()
 output.renderToScreen = true
+// Soft leaf edges leave the picture slightly see-through; keep the page behind from showing.
+output.material.fragmentShader = output.material.fragmentShader.replace(/\}\s*$/, 'gl_FragColor.a = 1.0;\n}')
 function draw(dt: number) {
   renderer.setRenderTarget(picture)
   renderer.render(scene, camera)
