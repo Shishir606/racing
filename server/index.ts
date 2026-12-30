@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, relative, sep } from 'node:path'
-import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { attachRooms } from './rooms.ts'
 
 // Production server: the built game and the race rooms on one port. Run `npm run build` first.
@@ -12,10 +11,10 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
 }
 
-// The build is small, so it is compressed and held in memory. Only these exact paths can be served.
+// The build is small, so it is held in memory, already compressed by compress.ts. Only these exact paths can be served.
 const files = new Map<string, { type: string; cache: string; plain: Buffer; gzip: Buffer; br: Buffer }>()
 for (const entry of readdirSync(DIST, { recursive: true, withFileTypes: true })) {
-  if (!entry.isFile()) continue
+  if (!entry.isFile() || /\.(br|gz)$/.test(entry.name)) continue
   const path = join(entry.parentPath, entry.name)
   const url = '/' + relative(DIST, path).split(sep).join('/')
   const plain = readFileSync(path)
@@ -23,7 +22,7 @@ for (const entry of readdirSync(DIST, { recursive: true, withFileTypes: true }))
     type: TYPES[extname(path)] ?? 'application/octet-stream',
     // Asset names contain a content hash, so they can be cached forever.
     cache: url.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-    plain, gzip: gzipSync(plain), br: brotliCompressSync(plain),
+    plain, gzip: readFileSync(`${path}.gz`), br: readFileSync(`${path}.br`),
   })
 }
 const home = files.get('/index.html')
