@@ -1,0 +1,374 @@
+import * as THREE from 'three'
+import { CODE_LENGTH, type CarState, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
+import { CarModel } from './carModel.ts'
+import { Effects } from './effects.ts'
+import { Minimap, el, formatTime, renderPlayers, setText } from './hud.ts'
+import { LapCounter } from './lap.ts'
+import { Connection, RemoteTimeline } from './net.ts'
+import { RaceHud } from './raceHud.ts'
+import { STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
+import { locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
+import { buildWorld } from './world.ts'
+
+// ---------- Renderer ----------
+const renderer = new THREE.WebGLRenderer({ canvas: el<HTMLCanvasElement>('view'), antialias: true, powerPreference: 'high-performance' })
+renderer.toneMapping = THREE.NeutralToneMapping
+renderer.toneMappingExposure = 1
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFShadowMap
+const { scene, follow } = buildWorld(renderer)
+const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600)
+const effects = new Effects(scene)
+const minimap = new Minimap()
+
+const maxRatio = Math.min(devicePixelRatio, 2)
+let ratio = maxRatio
+function resize() {
+  renderer.setPixelRatio(ratio)
+  renderer.setSize(innerWidth, innerHeight, false)
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+}
+addEventListener('resize', resize)
+resize()
+
+/**
+ * Trade a little resolution for a steady frame rate on slower machines. A reduction is kept only
+ * if it helps: a browser throttled by a 30 Hz display or battery saver should stay sharp.
+ */
+const WINDOW = 1.5
+const quality = { time: 0, frames: 0, before: 0, settledUntil: 3 }
+function keepSmooth(dt: number, now: number) {
+  if (dt > 0.25 || now < quality.settledUntil) { quality.time = quality.frames = 0; return }
+  quality.time += dt
+  quality.frames++
+  if (quality.time < WINDOW) return
+  const average = quality.time / quality.frames
+  quality.time = quality.frames = 0
+  if (quality.before && average > quality.before * 0.92) {
+    ratio = maxRatio
+    quality.before = 0
+    quality.settledUntil = now + 60
+    resize()
+  } else if (average > 1 / 50 && ratio > Math.min(1, maxRatio)) {
+    ratio = Math.max(Math.min(1, maxRatio), ratio * 0.8)
+    quality.before = average
+    resize()
+  } else quality.before = 0
+}
+
+// ---------- Input ----------
+const held = new Set<string>()
+const DRIVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']
+addEventListener('keydown', (e) => {
+  if (!me || e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return
+  if (DRIVE_KEYS.includes(e.code)) { held.add(e.code); e.preventDefault() }
+  if (e.code === 'KeyR' && !e.repeat && !frozen(performance.now()) && !finished()) resetCar()
+})
+addEventListener('keyup', (e) => held.delete(e.code))
+addEventListener('blur', () => held.clear())
+const down = (...codes: string[]) => (codes.some((c) => held.has(c)) ? 1 : 0)
+const readControls = (): Controls => ({
+  throttle: down('KeyW', 'ArrowUp'),
+  brake: down('KeyS', 'ArrowDown'),
+  steer: down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight'),
+  drift: held.has('Space'),
+})
+
+// ---------- Players ----------
+interface Local { info: PlayerInfo; model: CarModel; body: CarBody; previous: CarBody; lastForward: number }
+interface Remote { info: PlayerInfo; model: CarModel; timeline: RemoteTimeline; lastForward: number; slide: number; distance: number }
+let me: Local | undefined
+const others = new Map<number, Remote>()
+const lap = new LapCounter()
+
+function addRemote(info: PlayerInfo) {
+  const model = new CarModel(info.slot, info.name)
+  model.root.visible = false // until the first snapshot says where it is
+  scene.add(model.root)
+  others.set(info.id, { info, model, timeline: new RemoteTimeline(), lastForward: 0, slide: 0, distance: -1 })
+}
+
+function removeRemote(id: number) {
+  others.get(id)?.model.dispose()
+  others.delete(id)
+  minimap.remove(id)
+  effects.forget(`${id}:`)
+}
+
+function resetCar() {
+  if (!me) return
+  const hit = locate(me.body.x, me.body.z)
+  const s = sampleAt(Math.round(hit.progress * SAMPLES))
+  me.body = { x: s.x, z: s.z, heading: Math.atan2(s.tx, s.tz), vx: 0, vz: 0, steer: 0, slide: 0 }
+  me.previous = { ...me.body }
+}
+
+// ---------- Race ----------
+let race: RaceInfo = { phase: 'lobby', hostId: 0, startAt: 0, laps: 0, entrants: [] }
+/** "GO" on this page's clock. */
+let goAt = 0
+let myFinish: { startAt: number; time: number; best: number } | undefined
+let practising = false
+const raceHud = new RaceHud({
+  start: () => connection.post({ type: 'start' }),
+  practise: () => { practising = true; lap.reset() },
+})
+const myEntry = () => (race.phase === 'lobby' ? undefined : race.entrants.find((e) => e.id === me?.info.id))
+const inRace = () => race.phase === 'racing' && !!myEntry()
+/** Held on the grid until the start. */
+const frozen = (time: number) => inRace() && time < goAt
+/** Our race is over and the results are up. */
+const finished = () => !practising && !!myEntry() && (race.phase === 'results' || myFinish?.startAt === race.startAt)
+
+function setRace(next: RaceInfo) {
+  const isNew = next.phase === 'racing' && next.startAt !== race.startAt
+  race = next
+  if (isNew && me && myEntry()) {
+    me.body = spawn(me.info.slot)
+    me.previous = { ...me.body }
+    me.lastForward = 0
+    lap.reset()
+    practising = false
+    goAt = connection.toLocal(race.startAt)
+    snapCamera()
+  }
+  // Also covers a finish that was lost because the connection dropped at the line.
+  if (inRace() && myFinish?.startAt === race.startAt && myEntry()!.time === undefined) connection.post({ type: 'finish', ...myFinish })
+  raceHud.update(race, me?.info.id ?? 0)
+}
+
+/** Place among everyone racing, based on where cars are drawn so it matches what you see. */
+function racePlace(distance: number) {
+  let place = 1
+  for (const e of race.entrants) {
+    if (e.id === me?.info.id) continue
+    if (e.time !== undefined || (others.get(e.id)?.distance ?? -Infinity) > distance) place++
+  }
+  return place
+}
+
+const refreshPlayers = () => me && renderPlayers([me.info, ...[...others.values()].map((o) => o.info)], me.info.id)
+
+const connection = new Connection({
+  welcome(code, you, players, raceNow) {
+    for (const id of [...others.keys()]) removeRemote(id)
+    const body = me?.body ?? spawn(you.slot) // keep our place when reconnecting
+    if (me) { me.model.dispose(); minimap.remove(me.info.id) }
+    const model = new CarModel(you.slot)
+    scene.add(model.root)
+    const first = !me
+    me = { info: you, model, body, previous: { ...body }, lastForward: 0 }
+    players.forEach(addRemote)
+    refreshPlayers()
+    setText(el('room-code'), code)
+    history.replaceState(null, '', `?room=${code}`)
+    setRace(raceNow)
+    if (first) {
+      el('menu').hidden = true
+      el('hud').hidden = false
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      snapCamera()
+      setTimeout(() => (el('help').style.opacity = '0'), 9000)
+    }
+  },
+  race: setRace,
+  joined(player) { addRemote(player); refreshPlayers() },
+  left(id) { removeRemote(id); refreshPlayers() },
+  state(id, s) { others.get(id)?.timeline.push(s, performance.now()) },
+  error(message) {
+    setBusy(false)
+    setText(el('error'), message)
+    el('menu').hidden = false
+    el('hud').hidden = true
+    if (me) { me.model.dispose(); minimap.remove(me.info.id); me = undefined }
+    for (const id of [...others.keys()]) removeRemote(id)
+  },
+  connection(online) { el('offline').hidden = online },
+})
+
+// ---------- Menu ----------
+const nameInput = el<HTMLInputElement>('name'), codeInput = el<HTMLInputElement>('code')
+nameInput.value = localStorage.getItem('name') ?? ''
+const invite = new URLSearchParams(location.search).get('room')?.slice(0, CODE_LENGTH).toUpperCase() ?? ''
+codeInput.value = invite
+if (invite.length === CODE_LENGTH) {
+  // Opened from a friend's link: joining them is the obvious next step.
+  setText(el('menu-title'), 'Join the race')
+  setText(el('accept'), `Join room ${invite}`)
+  setText(el('create'), 'Create a new room')
+  el('accept').hidden = false
+  el('create').classList.add('quiet')
+  el('or').hidden = el('join-row').hidden = true
+}
+function setBusy(busy: boolean) {
+  for (const id of ['create', 'join', 'accept']) el<HTMLButtonElement>(id).disabled = busy
+}
+function enter(code?: string) {
+  setText(el('error'), '')
+  setBusy(true)
+  const name = nameInput.value.trim() || 'Racer'
+  localStorage.setItem('name', name)
+  connection.enter(name, code)
+}
+el('create').addEventListener('click', () => enter())
+el('menu-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const code = codeInput.value.trim().toUpperCase()
+  if (code.length === CODE_LENGTH) enter(code)
+  else setText(el('error'), `Enter the ${CODE_LENGTH}-letter room code.`)
+})
+el('copy').addEventListener('click', async (e) => {
+  ;(e.currentTarget as HTMLElement).blur() // so Space drifts instead of pressing the button
+  let text = 'Copied'
+  try { await navigator.clipboard.writeText(location.href) } catch { text = 'Copy the address bar' }
+  setText(el('copy-text'), text)
+  setTimeout(() => setText(el('copy-text'), 'Copy link'), 1800)
+})
+
+// ---------- Camera ----------
+const view = { yaw: 0, y: 0, fov: 60, orbit: 0, ready: false }
+const focus = new THREE.Vector3()
+function snapCamera() { view.ready = false }
+
+function chase(dt: number, position: THREE.Vector3, body: CarBody, orbiting: boolean) {
+  const speed = Math.hypot(body.vx, body.vz)
+  // Look partly along the direction of travel so slides swing the car, not the world.
+  const forward = body.vx * Math.sin(body.heading) + body.vz * Math.cos(body.heading)
+  const travel = forward > 4 ? wrapAngle(Math.atan2(body.vx, body.vz) - body.heading) : 0
+  const yaw = body.heading + travel * 0.55
+  if (!view.ready) Object.assign(view, { yaw, y: position.y, fov: 60, orbit: 0, ready: true })
+  view.yaw += wrapAngle(yaw - view.yaw) * (1 - Math.exp(-6.5 * dt))
+  view.y += (position.y - view.y) * (1 - Math.exp(-10 * dt))
+  view.fov += (58 + 17 * Math.min(1, speed / TOP_SPEED) ** 1.5 - view.fov) * (1 - Math.exp(-3 * dt))
+  // Circle the car once its race is done, and swing back behind it afterwards.
+  if (orbiting) view.orbit += dt * 0.3
+  else view.orbit = wrapAngle(view.orbit) * Math.exp(-5 * dt)
+  const ahead = 5 * Math.max(0, 1 - Math.abs(view.orbit) * 2)
+  const back = 6.6, sin = Math.sin(view.yaw + view.orbit), cos = Math.cos(view.yaw + view.orbit)
+  camera.position.set(position.x - sin * back, view.y + 2.65, position.z - cos * back)
+  camera.lookAt(position.x + sin * ahead, view.y + 1.05, position.z + cos * ahead)
+  focus.set(position.x + sin * 45, position.y, position.z + cos * 45)
+}
+
+/** Slow flyover behind the menu. */
+function flyover(time: number) {
+  const i = (time * 9 / trackLength) * SAMPLES
+  const point = (k: number) => {
+    const a = sampleAt(Math.floor(k)), b = sampleAt(Math.floor(k) + 1), f = k - Math.floor(k)
+    return new THREE.Vector3(a.x, a.y, a.z).lerp(new THREE.Vector3(b.x, b.y, b.z), f)
+  }
+  const p = point(i), ahead = point(i + 40)
+  camera.position.set(p.x, p.y + 15, p.z)
+  camera.lookAt(ahead.x, ahead.y + 1, ahead.z)
+  focus.copy(p).lerp(ahead, 0.7)
+}
+
+// ---------- Main loop ----------
+/** `time` is the moment of this physics step, so finish times don't depend on frame rate. */
+function trackLap(body: CarBody, time: number) {
+  if (!lap.update(locate(body.x, body.z).progress, time)) return
+  if (!inRace() || finished() || lap.count <= race.laps) return
+  myFinish = { startAt: race.startAt, time: time - goAt, best: lap.best }
+  connection.post({ type: 'finish', ...myFinish })
+  raceHud.update(race, me!.info.id)
+}
+
+/** After the flag the car brakes itself to a gentle stop. */
+const coast = (body: CarBody): Controls => ({
+  throttle: 0, steer: 0, drift: false,
+  brake: body.vx * Math.sin(body.heading) + body.vz * Math.cos(body.heading) > 0.5 ? 0.3 : 0,
+})
+
+const wheelPoint = new THREE.Vector3()
+function rearWheels(id: number, model: CarModel, sliding: boolean) {
+  for (const side of [1, -1]) {
+    wheelPoint.set(side * 0.85, 0.03, -1.32).applyQuaternion(model.root.quaternion).add(model.root.position)
+    effects.wheel(`${id}:${side}`, wheelPoint, sliding)
+  }
+}
+
+let last = performance.now(), pending = 0
+const shown: CarBody = { x: 0, z: 0, heading: 0, vx: 0, vz: 0, steer: 0, slide: 0 }
+
+function frame(now: number) {
+  requestAnimationFrame(frame)
+  const elapsed = Math.max(0, (now - last) / 1000)
+  last = now
+  keepSmooth(elapsed, now / 1000)
+  const dt = Math.min(elapsed, 0.25)
+
+  if (me) {
+    if (inRace() && now < goAt) goAt = connection.toLocal(race.startAt) // keeps improving as the clock syncs
+    const input = readControls()
+    pending += dt
+    while (pending >= STEP) {
+      pending -= STEP
+      me.previous = { ...me.body }
+      const time = now - pending * 1000
+      if (frozen(time)) continue
+      stepCar(me.body, finished() ? coast(me.body) : input)
+      trackLap(me.body, time)
+    }
+    // Draw between the last two physics steps so motion is even at any refresh rate.
+    const { previous: a, body: b } = me, f = pending / STEP
+    for (const k of ['x', 'z', 'vx', 'vz', 'steer', 'slide'] as const) shown[k] = a[k] + (b[k] - a[k]) * f
+    shown.heading = a.heading + wrapAngle(b.heading - a.heading) * f
+
+    const { model } = me
+    placeOnTrack(shown.x, shown.z, shown.heading, model.root.position, model.root.quaternion)
+    const forward = shown.vx * Math.sin(shown.heading) + shown.vz * Math.cos(shown.heading)
+    model.animate(dt, forward, shown.steer, shown.slide, dt ? (forward - me.lastForward) / dt : 0)
+    me.lastForward = forward
+    rearWheels(me.info.id, model, shown.slide > 0.45 && Math.abs(forward) > 8)
+    minimap.move(me.info.id, me.info.slot, shown.x, shown.z, true)
+    chase(dt, model.root.position, shown, finished())
+    const distance = lap.distance(locate(shown.x, shown.z).progress)
+    const parked = Math.hypot(me.body.vx, me.body.vz) < 0.05
+    connection.send(now, parked, () => {
+      // Only as many digits as the eye can notice: this is most of the server's traffic.
+      const c = me!.body, r = (v: number, digits: number) => Number(v.toFixed(digits))
+      return [r(now, 1), r(c.x, 2), r(c.z, 2), r(c.heading, 3), r(c.vx, 2), r(c.vz, 2), r(c.steer, 2), c.slide > 0.45 ? 1 : 0, r(distance, 4)] satisfies CarState
+    })
+
+    setText(el('speed'), String(Math.round(Math.hypot(shown.vx, shown.vz) * 3.6)))
+    const racing = inRace() && !finished()
+    setText(el('lap'), racing || finished() ? `${Math.min(race.laps, Math.max(1, lap.count))}/${race.laps}` : lap.count ? String(lap.count) : '–')
+    const clock = racing ? now - goAt : finished() ? (myEntry()?.time ?? myFinish?.time ?? 0) : lap.count ? now - lap.startedAt : 0
+    setText(el('time'), formatTime(Math.max(0, clock) / 1000))
+    setText(el('best'), lap.best < Infinity ? formatTime(lap.best / 1000) : '–')
+    raceHud.frame({
+      toGo: racing ? goAt - now : -Infinity,
+      place: racing ? racePlace(distance) : 0,
+      finished: finished(),
+      cutOff: race.finishBy === undefined ? undefined : connection.toLocal(race.finishBy) - now,
+    })
+  } else flyover(now / 1000)
+
+  for (const [id, other] of others) {
+    const p = other.timeline.sample(now)
+    if (!p) continue
+    const { model } = other
+    other.distance = p.distance
+    placeOnTrack(p.x, p.z, p.heading, model.root.position, model.root.quaternion)
+    model.clearView(model.root.position.distanceTo(camera.position))
+    const forward = p.vx * Math.sin(p.heading) + p.vz * Math.cos(p.heading)
+    other.slide += ((p.drifting ? 1 : 0) - other.slide) * (1 - Math.exp(-8 * dt))
+    model.animate(dt, forward, p.steer, other.slide, dt ? (forward - other.lastForward) / dt : 0)
+    other.lastForward = forward
+    rearWheels(id, model, p.drifting && Math.abs(forward) > 8)
+    minimap.move(id, other.info.slot, p.x, p.z, false)
+  }
+
+  camera.fov = me ? view.fov : 55
+  camera.updateProjectionMatrix()
+  effects.update(dt, renderer.domElement.height, camera.fov)
+  follow(focus, camera.position)
+  renderer.render(scene, camera)
+}
+requestAnimationFrame(frame)
+
+if (import.meta.env.DEV) {
+  Object.assign(window, { game: { renderer, camera, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
+}

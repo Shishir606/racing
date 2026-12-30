@@ -1,0 +1,13 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: multiplayer-racing
+    runtime: node
+    plan: free
+    region: singapore # can't be changed later; pick the one nearest your players
+    buildCommand: npm ci --include=dev && npm test && npm run build
+    startCommand: node server/index.ts
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "26"

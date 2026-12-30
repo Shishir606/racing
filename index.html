@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Racing with friends</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏁</text></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <main id="menu">
+      <form id="menu-form" autocomplete="off">
+        <h1 id="menu-title">Race your friends</h1>
+        <label>Your name <input id="name" maxlength="14" placeholder="Racer" /></label>
+        <button id="accept" type="submit" hidden></button>
+        <button id="create" type="button">Create a room</button>
+        <div class="or" id="or">or join one</div>
+        <div class="join" id="join-row">
+          <input id="code" maxlength="4" placeholder="Code" aria-label="Room code" autocapitalize="characters" spellcheck="false" />
+          <button id="join" type="submit" class="quiet">Join</button>
+        </div>
+        <p id="error" role="alert"></p>
+        <p id="keyboard-note">You’ll need a computer with a keyboard to drive.</p>
+      </form>
+    </main>
+
+    <div id="hud" hidden>
+      <section class="room">
+        <button id="copy" type="button" title="Copy invite link"><strong id="room-code"></strong><span id="copy-text">Copy link</span></button>
+        <ul id="players"></ul>
+      </section>
+      <section class="laps">
+        <div><span>Lap</span><b id="lap">–</b></div>
+        <div><span>Time</span><b id="time">0:00.00</b></div>
+        <div><span>Best</span><b id="best">–</b></div>
+      </section>
+      <div id="status"><span id="status-text" role="status"></span><button id="start" type="button">Start race</button></div>
+      <p id="countdown" role="status"></p>
+      <p id="place" hidden><b id="place-text"></b> <span id="place-total"></span></p>
+      <svg id="map" aria-hidden="true"></svg>
+      <section class="speed"><b id="speed">0</b><span>km/h</span></section>
+      <p id="help"><kbd>W A S D</kbd> or arrows to drive <kbd>Space</kbd> to drift <kbd>R</kbd> to reset</p>
+      <section id="results" aria-labelledby="results-title" hidden>
+        <h2 id="results-title"></h2>
+        <table>
+          <thead><tr><th scope="col">Place</th><th scope="col">Driver</th><th scope="col">Time</th><th scope="col">Best lap</th></tr></thead>
+          <tbody id="results-rows"></tbody>
+        </table>
+        <p id="results-note"></p>
+        <div class="actions">
+          <button id="again" type="button">Race again</button>
+          <button id="practice" type="button" class="quiet">Keep driving</button>
+        </div>
+      </section>
+      <p id="offline" role="status" hidden>Connection lost. Reconnecting…</p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
