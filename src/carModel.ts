@@ -75,16 +75,27 @@ const geometry = {
   panel: loft([[-0.05, 0.78, -0.13, 0.13], [0, 0.78, -0.13, 0.13], [0.05, 0.78, -0.13, 0.13]], 6, 16),
   headlight: new THREE.CapsuleGeometry(0.04, 0.34, 6, 14).rotateZ(Math.PI / 2),
   taillight: new THREE.CapsuleGeometry(0.04, 1.2, 6, 14).rotateZ(Math.PI / 2),
+  mirror: new THREE.SphereGeometry(0.12, 20, 14).scale(1.15, 0.72, 0.8),
+  mirrorArm: new THREE.BoxGeometry(0.2, 0.03, 0.05),
+  exhaust: new THREE.CylinderGeometry(0.058, 0.058, 0.22, 20, 1, true).rotateX(Math.PI / 2),
+  exhaustInner: new THREE.CircleGeometry(0.055, 20).rotateY(Math.PI),
+  plate: new THREE.PlaneGeometry(0.5, 0.13).rotateY(Math.PI),
+  fin: new THREE.BoxGeometry(0.025, 0.1, 0.4),
+  intake: new THREE.CapsuleGeometry(0.075, 0.5, 6, 14).rotateZ(Math.PI / 2),
+  brake: new THREE.CylinderGeometry(0.17, 0.17, 0.03, 32).rotateZ(Math.PI / 2),
   shadow: new THREE.PlaneGeometry(2.9, 5.4).rotateX(-Math.PI / 2),
 }
 
 const material = {
-  glass: new THREE.MeshPhysicalMaterial({ color: '#10161f', roughness: 0.06, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.5 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: '#0a0d11', roughness: 0.04, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.01, envMapIntensity: 1.6 }),
   trim: new THREE.MeshStandardMaterial({ color: '#17191e', roughness: 0.6 }),
   tyre: new THREE.MeshStandardMaterial({ color: '#1b1c20', roughness: 0.85 }),
   disc: new THREE.MeshStandardMaterial({ color: '#30343b', roughness: 0.5, metalness: 0.6 }),
-  rim: new THREE.MeshStandardMaterial({ color: '#d9dde2', roughness: 0.25, metalness: 0.85 }),
-  headlight: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#f2f8ff', emissiveIntensity: 1.6 }),
+  rim: new THREE.MeshStandardMaterial({ color: '#b9bdc2', roughness: 0.22, metalness: 1 }),
+  chrome: new THREE.MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.16, metalness: 1, side: THREE.DoubleSide }),
+  black: new THREE.MeshBasicMaterial({ color: '#020203' }),
+  brake: new THREE.MeshStandardMaterial({ color: '#6d6f72', roughness: 0.3, metalness: 1 }),
+  headlight: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#f2f8ff', emissiveIntensity: 3 }),
 }
 
 let contact: THREE.MeshBasicMaterial | undefined
@@ -108,14 +119,14 @@ export class CarModel {
   private readonly spinners: THREE.Group[] = []
   private readonly steerers: THREE.Group[] = []
   private readonly paint: THREE.MeshPhysicalMaterial
-  private readonly tail = new THREE.MeshStandardMaterial({ color: '#7a0f12', emissive: '#ff2a22', emissiveIntensity: 0.7 })
+  private readonly tail = new THREE.MeshStandardMaterial({ color: '#5a0808', emissive: '#ff0a06', emissiveIntensity: 1.2 })
   private label?: THREE.Sprite
   private roll = 0
   private pitch = 0
 
   constructor(slot: number, name?: string) {
     this.paint = new THREE.MeshPhysicalMaterial({
-      color: CAR_COLORS[slot % CAR_COLORS.length], roughness: 0.32, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.04,
+      color: CAR_COLORS[slot % CAR_COLORS.length], roughness: 0.38, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25,
     })
     const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = this.shell) => {
       const mesh = new THREE.Mesh(g, m)
@@ -132,7 +143,14 @@ export class CarModel {
     add(geometry.panel, material.trim, 0, 0.71, -2.125)
     add(geometry.wing, this.paint, 0, 1.2, -1.95)
     add(geometry.taillight, this.tail, 0, 0.75, -2.17)
+    add(geometry.plate, plateMaterial(slot), 0, 0.5, -2.19)
+    for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) add(geometry.fin, material.trim, x, 0.3, -2)
+    add(geometry.intake, material.black, 0, 0.36, 2.13)
     for (const side of [1, -1]) {
+      add(geometry.mirrorArm, material.trim, side * 0.82, 0.93, 0.52)
+      add(geometry.mirror, this.paint, side * 0.96, 0.97, 0.5)
+      add(geometry.exhaust, material.chrome, side * 0.52, 0.41, -2.11)
+      add(geometry.exhaustInner, material.black, side * 0.52, 0.41, -2.205)
       add(geometry.skirt, material.trim, side * 0.9, 0.22, 0)
       add(geometry.strut, material.trim, side * 0.55, 1.06, -1.93)
       const lamp = add(geometry.headlight, material.headlight, side * 0.42, 0.555, 2.08)
@@ -146,6 +164,7 @@ export class CarModel {
         this.root.add(steerer)
         add(geometry.tyre, material.tyre, 0, 0, 0, spinner)
         add(geometry.disc, material.disc, 0, 0, 0, spinner)
+        add(geometry.brake, material.brake, side * 0.075, 0, 0, spinner)
         add(geometry.hub, material.rim, side * 0.1, 0, 0, spinner)
         add(geometry.lip, material.rim, side * 0.12, 0, 0, spinner)
         for (let k = 0; k < 10; k++) add(geometry.spoke, material.rim, side * 0.09, 0, 0, spinner).rotation.x = (k / 10) * Math.PI * 2
@@ -169,7 +188,7 @@ export class CarModel {
     for (const s of this.spinners) s.rotation.x = (s.rotation.x + (forwardSpeed / WHEEL_RADIUS) * dt) % (Math.PI * 2)
     // Counter-steer the front wheels in a slide.
     for (const s of this.steerers) s.rotation.y = steer * (0.42 - 0.75 * slide)
-    this.tail.emissiveIntensity += ((acceleration < -12 && forwardSpeed > 0 ? 4 : 0.7) - this.tail.emissiveIntensity) * ease
+    this.tail.emissiveIntensity += ((acceleration < -12 && forwardSpeed > 0 ? 8 : 1.2) - this.tail.emissiveIntensity) * ease
   }
 
   /** Fade the name tag, then hide the car, as it passes by the camera. */
@@ -185,6 +204,26 @@ export class CarModel {
     this.label?.material.map?.dispose()
     this.label?.material.dispose()
   }
+}
+
+const plates = new Map<number, THREE.MeshStandardMaterial>()
+function plateMaterial(slot: number) {
+  const known = plates.get(slot)
+  if (known) return known
+  const canvas = document.createElement('canvas')
+  canvas.width = 256; canvas.height = 64
+  const c = canvas.getContext('2d')!
+  c.fillStyle = '#e8e6dd'; c.fillRect(0, 0, 256, 64)
+  c.strokeStyle = c.fillStyle = '#1b1d22'
+  c.lineWidth = 4; c.strokeRect(4, 4, 248, 56)
+  c.font = '700 42px system-ui, sans-serif'
+  c.textAlign = 'center'; c.textBaseline = 'middle'
+  c.fillText(`RACE ${slot + 1}`, 128, 35)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  const plate = new THREE.MeshStandardMaterial({ map, roughness: 0.5 })
+  plates.set(slot, plate)
+  return plate
 }
 
 function nameTag(name: string) {

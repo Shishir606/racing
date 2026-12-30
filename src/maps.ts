@@ -1,5 +1,6 @@
 import { MathUtils } from 'three'
 import type { MapId } from '../shared/protocol.ts'
+import type { Surface } from './surfaces.ts'
 
 /** Centre line control point: x, height, z. The first is the start line; leave 60 m of straight before it. */
 export type Point = [number, number, number]
@@ -22,12 +23,17 @@ export interface Theme {
   cliff?: [string, string]
   /** Height of the land away from the track. */
   land(x: number, z: number): number
+  surface: Surface
   asphalt: string
+  /** Wet roads mirror the lights. */
+  wet?: boolean
+  exposure: number
   kerb: string
   accent: string
   /** Makes the barrier trim glow. */
   accentGlow: number
-  clouds?: { color: string; emissive: string }
+  /** How much of the sky is cloudy (0 to 1), and the clouds' lit and shaded colours. */
+  clouds: { cover: number; lit: string; shade: string }
   scenery: 'groves' | 'desert' | 'pines' | 'city'
   snowfall?: boolean
 }
@@ -68,15 +74,16 @@ export const MAPS: Record<MapId, GameMap> = {
     ],
     theme: {
       sun: [-0.55, 0.62, -0.42], sunColor: '#fff1dc', sunIntensity: 3, glow: '#ffeecd',
-      sky: { horizon: '#d5e8f0', middle: '#8cc4e8', zenith: '#3f8fd2', stars: 0 },
+      sky: { horizon: '#c9dbe6', middle: '#7fb0d8', zenith: '#2c6bb0', stars: 0 },
       ambient: ['#fff6ea', '#b9b48f', 0.75], reflected: '#6f8f66', fog: [190, 760],
-      ground: ['#7fb55f', '#5f9d58'],
+      ground: ['#6f8443', '#546f35'],
       land(x, z) {
         const a = Math.atan2(z, x)
         return 5 + roll(x, z) + smooth(Math.hypot(x, z), 270, 520) * (38 + 26 * Math.sin(a * 5 + 1) + 14 * Math.sin(a * 11))
       },
-      asphalt: '#4a4e57', kerb: '#e2483d', accent: '#2f6fed', accentGlow: 0,
-      clouds: { color: '#ffffff', emissive: '#dfeaf3' },
+      asphalt: '#55565a', kerb: '#e2483d', accent: '#2f6fed', accentGlow: 0,
+      clouds: { cover: 0.5, lit: '#ffffff', shade: '#93a5b8' },
+      surface: 'grass', exposure: 1,
       scenery: 'groves',
     },
   },
@@ -91,15 +98,17 @@ export const MAPS: Record<MapId, GameMap> = {
     ],
     theme: {
       sun: [0.62, 0.36, 0.5], sunColor: '#ffd2a0', sunIntensity: 3.3, glow: '#ffc27a',
-      sky: { horizon: '#f7d3ab', middle: '#e9ad93', zenith: '#6d86b8', stars: 0 },
+      sky: { horizon: '#f0cda6', middle: '#c9a9a0', zenith: '#5a7bb0', stars: 0 },
       ambient: ['#ffe9d2', '#c98a5e', 0.8], reflected: '#b87850', fog: [200, 820],
-      ground: ['#dca066', '#c67f4d'], cliff: ['#b4532f', '#dd8a55'],
+      ground: ['#c99a6c', '#b17c52'], cliff: ['#8f4a30', '#cf8a5e'],
       land(x, z) {
         const a = Math.atan2(z, x), r = Math.hypot(x, z) + 22 * Math.sin(a * 7) + 12 * Math.sin(a * 17 + 2)
         // Two sheer steps up to a flat rim, like a real canyon wall.
         return 4 + roll(x, z) * 0.7 + smooth(r, 330, 352) * 34 + smooth(r, 385, 408) * 38
       },
-      asphalt: '#5b5b63', kerb: '#d9622b', accent: '#e8a23a', accentGlow: 0,
+      asphalt: '#615d5b', kerb: '#d9622b', accent: '#e8a23a', accentGlow: 0,
+      clouds: { cover: 0.36, lit: '#ffe2c2', shade: '#b98a8c' },
+      surface: 'sand', exposure: 0.95,
       scenery: 'desert',
     },
   },
@@ -117,15 +126,16 @@ export const MAPS: Record<MapId, GameMap> = {
       sun: [-0.5, 0.42, 0.55], sunColor: '#fff3e2', sunIntensity: 2.5, glow: '#fff0d8',
       sky: { horizon: '#e3edf5', middle: '#a9c9e4', zenith: '#5a8dc4', stars: 0 },
       ambient: ['#eef5ff', '#a8bcd0', 0.7], reflected: '#c5d3de', fog: [130, 720],
-      ground: ['#f1f5f9', '#dbe6f0'], cliff: ['#78818c', '#89919b'],
+      ground: ['#f1f5f9', '#dbe6f0'], cliff: ['#4d5157', '#8a8c8e'],
       land(x, z) {
         const a = Math.atan2(z, x)
         const summit = 52 * Math.exp(-((x - 90) ** 2 + (z - 70) ** 2) / 26000)
         const range = smooth(Math.hypot(x, z), 280, 500) * (85 + 42 * Math.sin(a * 6 + 2) + 26 * Math.sin(a * 13) + 12 * Math.sin(a * 29))
         return 3 + roll(x, z) + summit + range
       },
-      asphalt: '#5a626d', kerb: '#2f7fd0', accent: '#e2483d', accentGlow: 0,
-      clouds: { color: '#ffffff', emissive: '#dbe6ef' },
+      asphalt: '#585c62', kerb: '#2f7fd0', accent: '#e2483d', accentGlow: 0,
+      clouds: { cover: 0.62, lit: '#ffffff', shade: '#8fa2b6' },
+      surface: 'snow', exposure: 0.85,
       scenery: 'pines', snowfall: true,
     },
   },
@@ -138,12 +148,14 @@ export const MAPS: Record<MapId, GameMap> = {
       [95, 3, 195, 36], [-65, 2, 195, 30], [-65, 6, 70, 26], [-215, 4, 70, 36], [-215, 0, -190, 48],
     ]),
     theme: {
-      sun: [-0.45, 0.6, 0.5], sunColor: '#c2d0ff', sunIntensity: 2.4, glow: '#5d6fa8',
-      sky: { horizon: '#4a3570', middle: '#1f2050', zenith: '#090c24', stars: 1 },
-      ambient: ['#c3c6ee', '#8a7ca0', 2.6], reflected: '#2a2744', fog: [130, 620],
-      ground: ['#3a3e4d', '#333746'],
+      sun: [-0.45, 0.6, 0.5], sunColor: '#b9c9f5', sunIntensity: 1.1, glow: '#5d6fa8',
+      sky: { horizon: '#3a2f4e', middle: '#171a36', zenith: '#070a1a', stars: 1 },
+      ambient: ['#aab4dc', '#77707f', 1.5], reflected: '#2a2744', fog: [130, 620],
+      ground: ['#5a5b60', '#4c4e54'],
       land: (x, z) => 3 + roll(x, z) * 0.25,
-      asphalt: '#555863', kerb: '#d6336c', accent: '#22d3ee', accentGlow: 1.6,
+      asphalt: '#4a4b50', kerb: '#d6336c', accent: '#22d3ee', accentGlow: 1.6,
+      clouds: { cover: 0.42, lit: '#5a4a78', shade: '#1c1a38' },
+      surface: 'paving', wet: true, exposure: 1.05,
       scenery: 'city',
     },
   },

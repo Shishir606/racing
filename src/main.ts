@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CODE_LENGTH, type CarState, type MapId, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
 import { CarModel } from './carModel.ts'
 import { Effects } from './effects.ts'
@@ -12,15 +14,26 @@ import { loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAn
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
-const renderer = new THREE.WebGLRenderer({ canvas: el<HTMLCanvasElement>('view'), antialias: true, powerPreference: 'high-performance' })
-renderer.toneMapping = THREE.NeutralToneMapping
-renderer.toneMappingExposure = 1
+const renderer = new THREE.WebGLRenderer({ canvas: el<HTMLCanvasElement>('view'), powerPreference: 'high-performance' })
+renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600)
 const effects = new Effects(scene)
 const minimap = new Minimap()
+
+// Draw in high dynamic range first, so bright things can glow before being fitted to the screen.
+const picture = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType })
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.1)
+const output = new OutputPass()
+output.renderToScreen = true
+function draw(dt: number) {
+  renderer.setRenderTarget(picture)
+  renderer.render(scene, camera)
+  bloom.render(renderer, picture, picture, dt, false)
+  output.render(renderer, picture, picture, dt, false)
+}
 
 let mapId: MapId = 'hills'
 let world: ReturnType<typeof buildWorld>
@@ -30,6 +43,7 @@ function loadMap(id: MapId) {
   loadTrack(points)
   world?.dispose()
   world = buildWorld(renderer, scene, theme)
+  renderer.toneMappingExposure = theme.exposure
   effects.clear()
   minimap.show(points)
 }
@@ -40,6 +54,9 @@ let ratio = maxRatio
 function resize() {
   renderer.setPixelRatio(ratio)
   renderer.setSize(innerWidth, innerHeight, false)
+  const { width, height } = renderer.domElement
+  picture.setSize(width, height)
+  bloom.setSize(width, height)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
@@ -64,8 +81,8 @@ function keepSmooth(dt: number, now: number) {
     quality.before = 0
     quality.settledUntil = now + 60
     resize()
-  } else if (average > 1 / 50 && ratio > Math.min(1, maxRatio)) {
-    ratio = Math.max(Math.min(1, maxRatio), ratio * 0.8)
+  } else if (average > 1 / 50 && ratio > Math.min(0.75, maxRatio)) {
+    ratio = Math.max(Math.min(0.75, maxRatio), ratio * 0.8)
     quality.before = average
     resize()
   } else quality.before = 0
@@ -404,11 +421,11 @@ function frame(now: number) {
   camera.fov = me ? view.fov : 55
   camera.updateProjectionMatrix()
   effects.update(dt, renderer.domElement.height, camera.fov)
-  world.follow(focus, camera.position)
-  renderer.render(scene, camera)
+  world.follow(focus, camera.position, me?.model.root)
+  draw(dt)
 }
 requestAnimationFrame(frame)
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { game: { renderer, camera, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
+  Object.assign(window, { game: { draw, loadMap, renderer, camera, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
 }
