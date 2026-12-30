@@ -1,6 +1,7 @@
 # Multiplayer racing
 
 A 3D browser racing game for up to 8 friends, using room codes.
+The host picks from four maps: Green Hills, Red Canyon, Frost Peak and Neon City.
 
 ```bash
 npm install
@@ -14,6 +15,11 @@ Run the production version locally at http://localhost:3000:
 npm run build
 npm start
 ```
+
+## Add a map
+
+Add an id to `MAP_IDS` in `shared/protocol.ts` and describe its track and look in `src/maps.ts`.
+`npm test` checks that the track is wide enough, doesn't touch itself and can be driven.
 
 ## Deploy
 

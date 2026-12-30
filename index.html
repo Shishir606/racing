@@ -36,7 +36,7 @@
         <div><span>Time</span><b id="time">0:00.00</b></div>
         <div><span>Best</span><b id="best">–</b></div>
       </section>
-      <div id="status"><span id="status-text" role="status"></span><button id="start" type="button">Start race</button></div>
+      <div id="status"><span id="status-text" role="status"></span><button id="change-map" type="button">Change map</button><button id="start" type="button">Start race</button></div>
       <p id="countdown" role="status"></p>
       <p id="place" hidden><b id="place-text"></b> <span id="place-total"></span></p>
       <svg id="map" aria-hidden="true"></svg>
@@ -51,8 +51,14 @@
         <p id="results-note"></p>
         <div class="actions">
           <button id="again" type="button">Race again</button>
+          <button id="again-map" type="button" class="quiet">Change map</button>
           <button id="practice" type="button" class="quiet">Keep driving</button>
         </div>
+      </section>
+      <section id="map-picker" aria-labelledby="map-picker-title" hidden>
+        <h2 id="map-picker-title">Choose a map</h2>
+        <div id="map-cards"></div>
+        <div class="actions"><button id="map-close" type="button" class="quiet">Cancel</button></div>
       </section>
       <p id="offline" role="status" hidden>Connection lost. Reconnecting…</p>
     </div>

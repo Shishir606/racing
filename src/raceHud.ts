@@ -1,6 +1,7 @@
-import type { RaceEntrant, RaceInfo } from '../shared/protocol.ts'
+import { MAP_IDS, type MapId, type RaceEntrant, type RaceInfo } from '../shared/protocol.ts'
 import { CAR_COLORS } from './carModel.ts'
-import { el, formatTime, setText } from './hud.ts'
+import { drawTrack, el, formatTime, setText } from './hud.ts'
+import { MAPS } from './maps.ts'
 
 const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`
 
@@ -14,12 +15,12 @@ interface Frame {
   cutOff?: number
 }
 
-/** The countdown, race status bar, live place and results table. */
+/** The countdown, race status bar, live place, results table and map picker. */
 export class RaceHud {
   private race?: RaceInfo
   private myId = 0
 
-  constructor(actions: { start(): void; practise(): void }) {
+  constructor(actions: { start(): void; practise(): void; choose(map: MapId): void }) {
     const on = (id: string, run: () => void) => el(id).addEventListener('click', (e) => {
       ;(e.currentTarget as HTMLElement).blur() // so Space goes back to drifting
       run()
@@ -27,11 +28,39 @@ export class RaceHud {
     on('start', actions.start)
     on('again', actions.start)
     on('practice', actions.practise)
+    for (const id of ['change-map', 'again-map']) on(id, () => { el('map-picker').hidden = false })
+    on('map-close', () => this.closePicker())
+    addEventListener('keydown', (e) => { if (e.code === 'Escape') this.closePicker() })
+    el('map-cards').replaceChildren(...MAP_IDS.map((id) => {
+      const { name, blurb, points, theme } = MAPS[id]
+      const card = document.createElement('button'), title = document.createElement('b'), about = document.createElement('span')
+      const picture = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      picture.setAttribute('aria-hidden', 'true')
+      picture.style.background = `linear-gradient(${theme.sky.middle} -40%, ${theme.cliff?.[1] ?? theme.ground[1]} 60%)`
+      drawTrack(picture, points)
+      title.textContent = name
+      about.textContent = blurb
+      card.type = 'button'
+      card.dataset.map = id
+      card.append(picture, title, about)
+      card.addEventListener('click', () => {
+        card.blur()
+        this.closePicker()
+        actions.choose(id)
+      })
+      return card
+    }))
   }
+
+  private closePicker() { el('map-picker').hidden = true }
 
   update(race: RaceInfo, myId: number) {
     this.race = race
     this.myId = myId
+    if (race.phase === 'racing' || race.hostId !== myId) this.closePicker()
+    for (const card of document.querySelectorAll<HTMLElement>('#map-cards button')) {
+      card.setAttribute('aria-pressed', String(card.dataset.map === race.map))
+    }
     // Finishers first, by time; everyone else keeps grid order.
     const order = [...race.entrants].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.slot - b.slot)
     el('results-rows').replaceChildren(...order.map((e, i) => this.row(e, i + 1, race.phase === 'racing')))
@@ -82,15 +111,15 @@ export class RaceHud {
     setText(el('place-total'), `of ${race.entrants.length}`)
 
     let status = ''
-    if (!racing) status = isHost ? 'Practice' : 'Practice. Waiting for the host to start'
+    if (!racing) status = isHost ? `Practice on ${MAPS[race.map].name}` : `Practice on ${MAPS[race.map].name}. Waiting for the host to start`
     else if (!place && !finished) status = 'Race in progress. You’re in the next one'
     else if (place && seconds !== undefined) status = `Race ends in ${seconds} s`
     el('status').hidden = finished || !status
     setText(el('status-text'), status)
-    el('start').hidden = racing || !isHost
+    el('start').hidden = el('change-map').hidden = racing || !isHost
 
     el('results').hidden = !finished
-    el('again').hidden = racing || !isHost
+    el('again').hidden = el('again-map').hidden = racing || !isHost
     el('practice').hidden = racing
     const waiting = racing ? (seconds === undefined ? '' : `Waiting for the others: ${seconds} s left`) : isHost ? '' : 'Waiting for the host to start the next race.'
     setText(el('results-note'), waiting)

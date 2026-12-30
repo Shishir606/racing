@@ -1,6 +1,7 @@
 import type { PlayerInfo } from '../shared/protocol.ts'
 import { CAR_COLORS } from './carModel.ts'
-import { samples } from './track.ts'
+import type { Point } from './maps.ts'
+import { outline } from './track.ts'
 
 export const el = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T
 const SVG = 'http://www.w3.org/2000/svg'
@@ -25,25 +26,29 @@ export function renderPlayers(players: PlayerInfo[], myId: number) {
   }))
 }
 
-/** Track outline with one dot per car. Mirrored in x so it matches the view from above. */
+/** Draw a track into an SVG as a white line on a dark edge. */
+export function drawTrack(svg: SVGSVGElement, points: Point[]) {
+  const { path: d, viewBox } = outline(points, 22)
+  svg.setAttribute('viewBox', viewBox)
+  svg.replaceChildren(...([['rgba(20,28,40,.75)', 26], ['#fff', 13]] as const).map(([color, width]) => {
+    const path = document.createElementNS(SVG, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('fill', 'none')
+    path.setAttribute('stroke', color)
+    path.setAttribute('stroke-width', String(width))
+    path.setAttribute('stroke-linejoin', 'round')
+    return path
+  }))
+}
+
+/** Track outline with one dot per car. */
 export class Minimap {
   private readonly svg = el<SVGSVGElement>('map')
   private readonly dots = new Map<number, SVGCircleElement>()
 
-  constructor() {
-    const xs = samples.map((s) => -s.x), zs = samples.map((s) => -s.z), pad = 22
-    const x = Math.min(...xs) - pad, y = Math.min(...zs) - pad
-    this.svg.setAttribute('viewBox', `${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...zs) + pad - y}`)
-    const d = 'M' + samples.map((s) => `${(-s.x).toFixed(1)} ${(-s.z).toFixed(1)}`).join('L') + 'Z'
-    for (const [color, width] of [['rgba(20,28,40,.75)', 26], ['#fff', 13]] as const) {
-      const path = document.createElementNS(SVG, 'path')
-      path.setAttribute('d', d)
-      path.setAttribute('fill', 'none')
-      path.setAttribute('stroke', color)
-      path.setAttribute('stroke-width', String(width))
-      path.setAttribute('stroke-linejoin', 'round')
-      this.svg.append(path)
-    }
+  show(points: Point[]) {
+    this.dots.clear()
+    drawTrack(this.svg, points)
   }
 
   move(id: number, slot: number, x: number, z: number, mine: boolean) {

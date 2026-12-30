@@ -3,11 +3,11 @@ import type { Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
   CODE_ALPHABET, CODE_LENGTH, MAX_PLAYERS, SOCKET_PATH,
-  type CarState, type PlayerInfo, type ServerMessage,
+  type CarState, type MapId, type PlayerInfo, type ServerMessage,
 } from '../shared/protocol.ts'
 import { Race } from './race.ts'
 
-interface Player extends PlayerInfo { socket: WebSocket; key: string }
+interface Player extends PlayerInfo { socket: WebSocket; key: string; loaded?: MapId }
 interface Room { code: string; players: Map<number, Player>; race: Race; emptyTimer?: NodeJS.Timeout; raceTimer?: NodeJS.Timeout }
 
 /** Empty rooms linger so a dropped player can reconnect with the same code. */
@@ -86,11 +86,16 @@ export function attachRooms(server: Server, { rejectOtherUpgrades = false } = {}
 
       if (room && me) {
         if (msg.type === 'state' && isCarState(msg.s)) {
-          broadcast(room, { type: 'state', id: me.id, s: msg.s }, me.id)
+          // Positions still arriving from the previous map would put the car somewhere random.
+          if (me.loaded === room.race.map) broadcast(room, { type: 'state', id: me.id, s: msg.s }, me.id)
         } else if (msg.type === 'ping') {
           send(socket, { type: 'pong', t: Number(msg.t), now: performance.now() })
         } else if (msg.type === 'start') {
           if (me.id === hostId(room) && room.race.start([...room.players.values()], performance.now())) raceChanged(room)
+        } else if (msg.type === 'map') {
+          if (me.id === hostId(room) && room.race.choose(msg.map)) raceChanged(room)
+        } else if (msg.type === 'loaded') {
+          me.loaded = msg.map
         } else if (msg.type === 'finish') {
           if (room.race.finish(me.key, msg.startAt, msg.time, msg.best, performance.now())) raceChanged(room)
         }

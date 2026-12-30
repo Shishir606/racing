@@ -1,11 +1,5 @@
 import { CatmullRomCurve3, Quaternion, Vector3 } from 'three'
-
-/** Centre line control points: x, height, z. */
-const POINTS: [number, number, number][] = [
-  [-20, 0, -170], [90, 1, -170], [185, 4, -150], [228, 9, -78], [185, 12, -12], [108, 10, 14],
-  [80, 7, 72], [122, 7, 130], [112, 10, 200], [30, 14, 222], [-48, 12, 172], [-85, 7, 90],
-  [-160, 3, 58], [-218, 1, -5], [-205, 0, -100], [-130, 0, -164],
-]
+import { MAPS, type Point } from './maps.ts'
 
 export const SAMPLES = 720
 export const ROAD_HALF = 7
@@ -32,24 +26,46 @@ export interface TrackHit {
   y: number; slope: number; tx: number; tz: number
 }
 
-const curve = new CatmullRomCurve3(POINTS.map((p) => new Vector3(...p)), true, 'centripetal')
-curve.arcLengthDivisions = 4000
-curve.updateArcLengths()
-export const trackLength = curve.getLength()
-const raw = curve.getSpacedPoints(SAMPLES).slice(0, SAMPLES)
-const at = (i: number) => raw[(i + SAMPLES) % SAMPLES]
+/** The track being driven. Replaced by `loadTrack`, so read these fresh rather than keeping copies. */
+export let trackLength = 0
+export let samples: Sample[] = []
 
-export const samples: Sample[] = raw.map((p, i) => {
-  const a = at(i - 1), b = at(i + 1)
-  const flat = Math.hypot(b.x - a.x, b.z - a.z)
-  const h0 = Math.atan2(p.x - a.x, p.z - a.z), h1 = Math.atan2(b.x - p.x, b.z - p.z)
+function centreLine(points: Point[]) {
+  const curve = new CatmullRomCurve3(points.map((p) => new Vector3(...p)), true, 'centripetal')
+  curve.arcLengthDivisions = 4000
+  curve.updateArcLengths()
+  return curve
+}
+
+export function loadTrack(points: Point[]) {
+  const curve = centreLine(points)
+  trackLength = curve.getLength()
+  const raw = curve.getSpacedPoints(SAMPLES).slice(0, SAMPLES)
+  const at = (i: number) => raw[(i + SAMPLES) % SAMPLES]
+  samples = raw.map((p, i) => {
+    const a = at(i - 1), b = at(i + 1)
+    const flat = Math.hypot(b.x - a.x, b.z - a.z)
+    const h0 = Math.atan2(p.x - a.x, p.z - a.z), h1 = Math.atan2(b.x - p.x, b.z - p.z)
+    return {
+      x: p.x, y: p.y, z: p.z,
+      tx: (b.x - a.x) / flat, tz: (b.z - a.z) / flat,
+      slope: (b.y - a.y) / flat,
+      curvature: wrapAngle(h1 - h0) / (flat / 2),
+    }
+  })
+}
+loadTrack(MAPS.hills.points)
+
+/** SVG path and view box for a track seen from above, mirrored so it matches the view while driving. */
+export function outline(points: Point[], pad: number) {
+  const line = centreLine(points).getSpacedPoints(180).map((p) => [-p.x, -p.z])
+  const xs = line.map((p) => p[0]), ys = line.map((p) => p[1])
+  const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad
   return {
-    x: p.x, y: p.y, z: p.z,
-    tx: (b.x - a.x) / flat, tz: (b.z - a.z) / flat,
-    slope: (b.y - a.y) / flat,
-    curvature: wrapAngle(h1 - h0) / (flat / 2),
+    path: 'M' + line.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L') + 'Z',
+    viewBox: `${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}`,
   }
-})
+}
 export const sampleAt = (i: number) => samples[((i % SAMPLES) + SAMPLES) % SAMPLES]
 
 export function wrapAngle(a: number) {

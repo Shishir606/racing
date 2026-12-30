@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { COUNTDOWN_MS, DROP_GRACE_MS, FINISH_WINDOW_MS, MAX_RACE_MS, Race } from '../server/race.ts'
 import { LapCounter } from '../src/lap.ts'
+import { MAPS } from '../src/maps.ts'
+import { STEP, spawn, stepCar } from '../src/physics.ts'
+import { BARRIER, SAMPLES, loadTrack, locate, sampleAt, samples, trackLength, wrapAngle } from '../src/track.ts'
 
 const player = (id: number) => ({ id, name: `P${id}`, slot: id, key: `k${id}` })
 function started(count = 2) {
@@ -92,3 +95,46 @@ test('counts laps, ignores reversing over the line, and orders cars by distance'
   assert.equal(lap.count, 3)
   assert.ok(Math.abs(lap.best - 1000) < 5)
 })
+
+test('changes map between races only, and only to a real one', () => {
+  const r = started()
+  assert.equal(r.choose('city'), false, 'mid-race')
+  r.settle(GO + MAX_RACE_MS)
+  assert.equal(r.choose('nowhere'), false)
+  assert.equal(r.choose(undefined), false)
+  assert.ok(r.choose('city'))
+  assert.equal(r.info(0).map, 'city')
+  assert.equal(r.choose('city'), false, 'already there')
+})
+
+for (const [id, map] of Object.entries(MAPS)) {
+  test(`${map.name} (${id}) is a sound, drivable track`, () => {
+    loadTrack(map.points)
+    const gap = Math.ceil((90 / trackLength) * SAMPLES)
+    samples.forEach((s, i) => {
+      assert.ok(1 / Math.abs(s.curvature) > BARRIER + 2, `barriers would fold over at ${s.x}, ${s.z}`)
+      for (let j = i + gap; j < Math.min(SAMPLES, i + SAMPLES - gap); j++) {
+        assert.ok(Math.hypot(s.x - samples[j].x, s.z - samples[j].z) > BARRIER * 4, `track too close to itself at ${s.x}, ${s.z}`)
+      }
+    })
+    for (let slot = 0; slot < 8; slot++) assert.ok(Math.abs(locate(spawn(slot).x, spawn(slot).z).lateral) < 4, 'grid is on the road')
+
+    // A simple driver: aim down the road and slow for what is coming.
+    const car = spawn(0), lap = new LapCounter()
+    let time = 0
+    for (; lap.count < 2 && time < 120; time += STEP) {
+      const { progress } = locate(car.x, car.z), here = progress * SAMPLES, metre = SAMPLES / trackLength
+      const speed = Math.hypot(car.vx, car.vz)
+      const aim = sampleAt(Math.round(here + (9 + speed * 0.35) * metre))
+      const turn = wrapAngle(Math.atan2(aim.x - car.x, aim.z - car.z) - car.heading)
+      let limit = Infinity
+      for (let d = 0; d < 70; d += 4) {
+        const bend = Math.abs(sampleAt(Math.round(here + d * metre)).curvature)
+        limit = Math.min(limit, Math.sqrt((0.75 / Math.max(bend, 1e-4)) ** 2 + 2 * 30 * d))
+      }
+      stepCar(car, { throttle: speed < limit ? 1 : 0, brake: speed > limit + 2 ? 1 : 0, steer: Math.max(-1, Math.min(1, turn * 3)), drift: false })
+      lap.update(locate(car.x, car.z).progress, time * 1000)
+    }
+    assert.ok(lap.best > 15_000 && lap.best < 80_000, `lap took ${lap.best} ms`)
+  })
+}

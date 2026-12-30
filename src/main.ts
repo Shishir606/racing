@@ -1,13 +1,14 @@
 import * as THREE from 'three'
-import { CODE_LENGTH, type CarState, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
+import { CODE_LENGTH, type CarState, type MapId, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
 import { CarModel } from './carModel.ts'
 import { Effects } from './effects.ts'
 import { Minimap, el, formatTime, renderPlayers, setText } from './hud.ts'
 import { LapCounter } from './lap.ts'
+import { MAPS } from './maps.ts'
 import { Connection, RemoteTimeline } from './net.ts'
 import { RaceHud } from './raceHud.ts'
 import { STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
-import { locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
+import { loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
@@ -16,10 +17,23 @@ renderer.toneMapping = THREE.NeutralToneMapping
 renderer.toneMappingExposure = 1
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
-const { scene, follow } = buildWorld(renderer)
+const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600)
 const effects = new Effects(scene)
 const minimap = new Minimap()
+
+let mapId: MapId = 'hills'
+let world: ReturnType<typeof buildWorld>
+function loadMap(id: MapId) {
+  const { points, theme } = MAPS[id]
+  mapId = id
+  loadTrack(points)
+  world?.dispose()
+  world = buildWorld(renderer, scene, theme)
+  effects.clear()
+  minimap.show(points)
+}
+loadMap(mapId)
 
 const maxRatio = Math.min(devicePixelRatio, 2)
 let ratio = maxRatio
@@ -106,7 +120,7 @@ function resetCar() {
 }
 
 // ---------- Race ----------
-let race: RaceInfo = { phase: 'lobby', hostId: 0, startAt: 0, laps: 0, entrants: [] }
+let race: RaceInfo = { phase: 'lobby', map: mapId, hostId: 0, startAt: 0, laps: 0, entrants: [] }
 /** "GO" on this page's clock. */
 let goAt = 0
 let myFinish: { startAt: number; time: number; best: number } | undefined
@@ -114,6 +128,7 @@ let practising = false
 const raceHud = new RaceHud({
   start: () => connection.post({ type: 'start' }),
   practise: () => { practising = true; lap.reset() },
+  choose: (map) => connection.post({ type: 'map', map }),
 })
 const myEntry = () => (race.phase === 'lobby' ? undefined : race.entrants.find((e) => e.id === me?.info.id))
 const inRace = () => race.phase === 'racing' && !!myEntry()
@@ -122,17 +137,36 @@ const frozen = (time: number) => inRace() && time < goAt
 /** Our race is over and the results are up. */
 const finished = () => !practising && !!myEntry() && (race.phase === 'results' || myFinish?.startAt === race.startAt)
 
+/** Put everyone on another map: we go to our grid spot, the others appear once they have loaded it. */
+function changeMap(id: MapId) {
+  if (id === mapId) return
+  loadMap(id)
+  for (const other of others.values()) {
+    other.timeline = new RemoteTimeline()
+    other.model.root.visible = false
+    other.distance = -1
+  }
+  if (!me) return
+  sendToGrid(me)
+  lap.reset()
+}
+
+function sendToGrid(car: Local) {
+  car.body = spawn(car.info.slot)
+  car.previous = { ...car.body }
+  car.lastForward = 0
+  snapCamera()
+}
+
 function setRace(next: RaceInfo) {
+  changeMap(next.map)
   const isNew = next.phase === 'racing' && next.startAt !== race.startAt
   race = next
   if (isNew && me && myEntry()) {
-    me.body = spawn(me.info.slot)
-    me.previous = { ...me.body }
-    me.lastForward = 0
+    sendToGrid(me)
     lap.reset()
     practising = false
     goAt = connection.toLocal(race.startAt)
-    snapCamera()
   }
   // Also covers a finish that was lost because the connection dropped at the line.
   if (inRace() && myFinish?.startAt === race.startAt && myEntry()!.time === undefined) connection.post({ type: 'finish', ...myFinish })
@@ -154,6 +188,8 @@ const refreshPlayers = () => me && renderPlayers([me.info, ...[...others.values(
 const connection = new Connection({
   welcome(code, you, players, raceNow) {
     for (const id of [...others.keys()]) removeRemote(id)
+    changeMap(raceNow.map)
+    connection.post({ type: 'loaded', map: mapId })
     const body = me?.body ?? spawn(you.slot) // keep our place when reconnecting
     if (me) { me.model.dispose(); minimap.remove(me.info.id) }
     const model = new CarModel(you.slot)
@@ -173,7 +209,11 @@ const connection = new Connection({
       setTimeout(() => (el('help').style.opacity = '0'), 9000)
     }
   },
-  race: setRace,
+  race(next) {
+    const changed = next.map !== mapId
+    setRace(next)
+    if (changed) connection.post({ type: 'loaded', map: mapId })
+  },
   joined(player) { addRemote(player); refreshPlayers() },
   left(id) { removeRemote(id); refreshPlayers() },
   state(id, s) { others.get(id)?.timeline.push(s, performance.now()) },
@@ -364,7 +404,7 @@ function frame(now: number) {
   camera.fov = me ? view.fov : 55
   camera.updateProjectionMatrix()
   effects.update(dt, renderer.domElement.height, camera.fov)
-  follow(focus, camera.position)
+  world.follow(focus, camera.position)
   renderer.render(scene, camera)
 }
 requestAnimationFrame(frame)

@@ -1,4 +1,4 @@
-import type { PlayerInfo, RaceEntrant, RaceInfo } from '../shared/protocol.ts'
+import { MAP_IDS, type MapId, type PlayerInfo, type RaceEntrant, type RaceInfo } from '../shared/protocol.ts'
 
 export const RACE_LAPS = 3
 /** Long enough for everyone to hear about the start and see 3, 2, 1. */
@@ -16,6 +16,7 @@ interface Entrant extends RaceEntrant { key: string; goneAt?: number }
 /** One room's race. Holds no timers: callers pass the time in and call `settle` at `deadline`. */
 export class Race {
   phase: RaceInfo['phase'] = 'lobby'
+  map: MapId = MAP_IDS[0]
   startAt = 0
   finishBy?: number
   entrants: Entrant[] = []
@@ -26,6 +27,13 @@ export class Race {
     this.startAt = now + COUNTDOWN_MS
     this.finishBy = undefined
     this.entrants = players.map(({ id, name, slot, key }) => ({ id, name, slot, key }))
+    return true
+  }
+
+  /** Change the map between races. The last results stay up. */
+  choose(map: unknown) {
+    if (this.phase === 'racing' || map === this.map || !MAP_IDS.includes(map as MapId)) return false
+    this.map = map as MapId
     return true
   }
 
@@ -72,7 +80,7 @@ export class Race {
 
   info(hostId: number): RaceInfo {
     return {
-      phase: this.phase, hostId, startAt: this.startAt, finishBy: this.finishBy, laps: RACE_LAPS,
+      phase: this.phase, map: this.map, hostId, startAt: this.startAt, finishBy: this.finishBy, laps: RACE_LAPS,
       entrants: this.entrants.map(({ id, name, slot, time, best }) => ({ id, name, slot, time, best })),
     }
   }

@@ -92,6 +92,14 @@ export class Effects {
     for (const key of this.trails.keys()) if (key.startsWith(prefix)) this.trails.delete(key)
   }
 
+  /** Wipe all smoke and skid marks, for a change of map. */
+  clear() {
+    this.trails.clear()
+    this.puffLife.fill(1)
+    this.markPos.fill(0)
+    this.marks.geometry.attributes.position.needsUpdate = true
+  }
+
   update(dt: number, pixelHeight: number, fov: number) {
     for (let i = 0; i < PUFFS; i++) {
       if (this.puffLife[i * 2] >= 1) continue
