@@ -15,7 +15,7 @@ export const TOP_SPEED = 60
 const ACCEL = 24
 const BRAKE = 46
 const REVERSE_SPEED = 12
-const CAR_HALF_WIDTH = 1.1
+export const CAR_HALF_WIDTH = 1.1
 
 const damp = (rate: number) => 1 - Math.exp(-rate * STEP)
 

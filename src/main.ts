@@ -11,9 +11,10 @@ import { LookControls, REST } from './look.ts'
 import { MAPS } from './maps.ts'
 import { Connection, RemoteTimeline } from './net.ts'
 import { RaceHud } from './raceHud.ts'
-import { STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
+import { CAR_HALF_WIDTH, STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
+import { Sound } from './sound.ts'
 import { TouchControls } from './touch.ts'
-import { loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
+import { BARRIER, EDGE, loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
@@ -26,6 +27,7 @@ const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600)
 const effects = new Effects(scene)
 const minimap = new Minimap()
+const sound = new Sound()
 
 // Draw in high dynamic range first, so bright things can glow before being fitted to the screen.
 // These are the game's largest buffers: this format packs a pixel into 4 bytes, half of what HalfFloatType takes.
@@ -115,6 +117,7 @@ addEventListener('keydown', (e) => {
   if (DRIVE_KEYS.includes(e.code)) { held.add(e.code); touch.show(false); e.preventDefault() }
   if (e.code === 'KeyR' && !e.repeat && canReset()) resetCar()
   if (e.code === 'KeyC') look.reset()
+  if (e.code === 'KeyM' && !e.repeat) toggleSound()
 })
 addEventListener('keyup', (e) => held.delete(e.code))
 addEventListener('blur', () => { held.clear(); touch.release() })
@@ -132,6 +135,13 @@ el('reset').addEventListener('click', () => { if (me && canReset()) resetCar() }
 el('reset-view').addEventListener('click', (e) => {
   ;(e.currentTarget as HTMLElement).blur() // so Space goes back to drifting
   look.reset()
+})
+const showMuted = () => setText(el('mute'), sound.muted ? 'Unmute' : 'Mute')
+function toggleSound() { sound.toggle(); showMuted() }
+showMuted()
+el('mute').addEventListener('click', () => {
+  el('mute').blur() // so Space drifts instead of pressing the button
+  toggleSound()
 })
 // iPhones only allow this for videos, so the button appears only where it works.
 el('fullscreen').hidden = !document.fullscreenEnabled
@@ -180,6 +190,7 @@ const raceHud = new RaceHud({
   start: () => connection.post({ type: 'start' }),
   practise: () => { practising = true; lap.reset() },
   choose: (map) => connection.post({ type: 'map', map }),
+  count: (go) => sound.live?.beep(go),
 })
 const myEntry = () => (race.phase === 'lobby' ? undefined : race.entrants.find((e) => e.id === me?.info.id))
 const inRace = () => race.phase === 'racing' && !!myEntry()
@@ -388,6 +399,14 @@ const coast = (body: CarBody): Controls => ({
   brake: body.vx * Math.sin(body.heading) + body.vz * Math.cos(body.heading) > 0.5 ? 0.3 : 0,
 })
 
+const againstBarrier = (lateral: number) => Math.abs(lateral) > BARRIER - CAR_HALF_WIDTH - 0.05
+/** Nothing but a barrier changes the car's velocity this much in one physics step, in m/s. */
+const HIT = 1.5
+function hearCrash({ previous: a, body: b }: Local) {
+  const impact = Math.hypot(b.vx - a.vx, b.vz - a.vz)
+  if (impact > HIT && againstBarrier(locate(b.x, b.z).lateral)) sound.live?.crash(impact)
+}
+
 const wheelPoint = new THREE.Vector3()
 function rearWheels(id: number, model: CarModel, sliding: boolean) {
   for (const side of [1, -1]) {
@@ -416,6 +435,7 @@ function frame(now: number) {
       const time = now - pending * 1000
       if (frozen(time)) continue
       stepCar(me.body, finished() ? coast(me.body) : input)
+      hearCrash(me)
       trackLap(me.body, time)
     }
     // Draw between the last two physics steps so motion is even at any refresh rate.
@@ -424,11 +444,15 @@ function frame(now: number) {
     shown.heading = a.heading + wrapAngle(b.heading - a.heading) * f
 
     const { model } = me
-    placeOnTrack(shown.x, shown.z, shown.heading, model.root.position, model.root.quaternion)
+    const { lateral } = placeOnTrack(shown.x, shown.z, shown.heading, model.root.position, model.root.quaternion)
     const forward = shown.vx * Math.sin(shown.heading) + shown.vz * Math.cos(shown.heading)
     model.animate(dt, forward, shown.steer, shown.slide, dt ? (forward - me.lastForward) / dt : 0)
     me.lastForward = forward
     rearWheels(me.info.id, model, shown.slide > 0.45 && Math.abs(forward) > 8)
+    sound.live?.update(dt, {
+      speed: Math.abs(forward), throttle: finished() ? 0 : input.throttle, slide: shown.slide,
+      offRoad: Math.abs(lateral) > EDGE + 0.6, scraping: againstBarrier(lateral),
+    })
     minimap.move(me.info.id, me.info.slot, shown.x, shown.z, true)
     look.allow(canLook(now))
     chase(dt, model.root.position, shown, finished())
@@ -454,7 +478,10 @@ function frame(now: number) {
       finished: finished(),
       cutOff: race.finishBy === undefined ? undefined : connection.toLocal(race.finishBy) - now,
     })
-  } else flyover(now / 1000)
+  } else {
+    flyover(now / 1000)
+    sound.live?.silence()
+  }
 
   for (const [id, other] of others) {
     const p = other.timeline.sample(now)
@@ -483,5 +510,5 @@ function frame(now: number) {
 requestAnimationFrame(frame)
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { game: { draw, loadMap, renderer, camera, look, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
+  Object.assign(window, { game: { draw, loadMap, renderer, camera, look, scene, others, lap, held, get race() { return race }, connection, sound, get me() { return me }, get ratio() { return ratio } } })
 }

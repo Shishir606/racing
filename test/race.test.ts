@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { COUNTDOWN_MS, DROP_GRACE_MS, FINISH_WINDOW_MS, MAX_RACE_MS, Race } from '../server/race.ts'
 import { LapCounter } from '../src/lap.ts'
 import { MAPS } from '../src/maps.ts'
-import { STEP, spawn, stepCar } from '../src/physics.ts'
+import { STEP, TOP_SPEED, spawn, stepCar } from '../src/physics.ts'
+import { Gearbox } from '../src/sound.ts'
 import { BARRIER, SAMPLES, loadTrack, locate, sampleAt, samples, trackLength, wrapAngle } from '../src/track.ts'
 
 const player = (id: number) => ({ id, name: `P${id}`, slot: id, key: `k${id}` })
@@ -138,3 +139,28 @@ for (const [id, map] of Object.entries(MAPS)) {
     assert.ok(lap.best > 15_000 && lap.best < 80_000, `lap took ${lap.best} ms`)
   })
 }
+
+test('engine revs climb through the gears without hunting', () => {
+  const box = new Gearbox()
+  const drive = (speed: number, throttle: number) => { for (let i = 0; i < 60; i++) box.update(1 / 60, speed, throttle) }
+  drive(0, 0)
+  const idle = box.rpm
+  drive(0, 1)
+  assert.ok(box.rpm > idle * 2, 'revs on the grid')
+  const gears = [box.gear]
+  for (let speed = 0; speed <= TOP_SPEED; speed += 0.1) {
+    box.update(1 / 60, speed, 1)
+    assert.ok(box.rpm >= idle - 1 && box.rpm <= 7000)
+    if (box.gear !== gears.at(-1)) gears.push(box.gear)
+  }
+  assert.deepEqual(gears, [0, 1, 2, 3, 4])
+  // Wavering around a change-up speed must not flick back and forth.
+  drive(26, 1)
+  const held = box.gear
+  for (let i = 0; i < 200; i++) {
+    box.update(1 / 60, 24 + Math.sin(i) * 2, 1)
+    assert.equal(box.gear, held)
+  }
+  drive(0, 0)
+  assert.equal(box.gear, 0)
+})

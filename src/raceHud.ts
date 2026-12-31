@@ -19,8 +19,11 @@ interface Frame {
 export class RaceHud {
   private race?: RaceInfo
   private myId = 0
+  /** Called on each of 3, 2, 1 and GO. */
+  private readonly count: (go: boolean) => void
 
-  constructor(actions: { start(): void; practise(): void; choose(map: MapId): void }) {
+  constructor(actions: { start(): void; practise(): void; choose(map: MapId): void; count(go: boolean): void }) {
+    this.count = actions.count
     const on = (id: string, run: () => void) => el(id).addEventListener('click', (e) => {
       ;(e.currentTarget as HTMLElement).blur() // so Space goes back to drifting
       run()
@@ -101,6 +104,7 @@ export class RaceHud {
     if (count.textContent !== text) {
       setText(count, text)
       count.className = text === 'Get ready' ? 'words' : ''
+      if (text && text !== 'Get ready') this.count(text === 'GO!')
       if (text && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         count.animate([{ transform: 'scale(1.35)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' })
       }
