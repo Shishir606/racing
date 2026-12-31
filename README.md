@@ -1,6 +1,10 @@
 # Multiplayer racing
 
 A 3D browser racing game for up to 8 friends, using room codes.
+
+**Play it at [multiplayer-racing.onrender.com](https://multiplayer-racing.onrender.com).**
+The first visit after a quiet spell can take up to a minute while the free server wakes up.
+
 The host picks from four maps: Green Hills, Red Canyon, Frost Peak and Neon City.
 
 ```bash
