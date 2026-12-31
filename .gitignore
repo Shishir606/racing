@@ -1,3 +1,5 @@
 node_modules
 dist
 .DS_Store
+# The original car model: too big to keep here. See tools/buildCar.ts.
+/free_1975_porsche_911_930_turbo.glb

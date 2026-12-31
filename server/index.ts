@@ -8,7 +8,7 @@ const DIST = join(import.meta.dirname, '../dist')
 const PORT = Number(process.env.PORT) || 3000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.glb': 'model/gltf-binary',
 }
 
 // The build is small, so it is held in memory, already compressed by compress.ts. Only these exact paths can be served.

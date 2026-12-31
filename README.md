@@ -28,6 +28,15 @@ npm start
 Add an id to `MAP_IDS` in `shared/protocol.ts` and describe its track and look in `src/maps.ts`.
 `npm test` checks that the track is wide enough, doesn't touch itself and can be driven.
 
+## The car
+
+The car is based on ["FREE 1975 Porsche 911 (930) Turbo"](https://sketchfab.com/3d-models/free-1975-porsche-911-930-turbo-8568d9d14a994b9cae59499f0dbed21e)
+by [Lionsharp Studios](https://sketchfab.com/lionsharp), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+It was modified for this game: badges and lettering removed, parts simplified and recoloured. Please keep this credit and the one in the menu.
+The game is not affiliated with or endorsed by Porsche AG.
+
+`src/assets/car.glb` is made from the original download by `tools/buildCar.ts`, which explains how to run it.
+
 ## Deploy
 
 One Node server hosts both the game and the race rooms. `render.yaml` sets it up on

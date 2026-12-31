@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CODE_LENGTH, type CarState, type MapId, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
-import { CarModel } from './carModel.ts'
+import { CarModel, REAR_WHEEL } from './carModel.ts'
 import { HANDHELD } from './device.ts'
 import { Effects } from './effects.ts'
 import { Minimap, el, formatTime, renderPlayers, setText } from './hud.ts'
@@ -372,7 +372,7 @@ const coast = (body: CarBody): Controls => ({
 const wheelPoint = new THREE.Vector3()
 function rearWheels(id: number, model: CarModel, sliding: boolean) {
   for (const side of [1, -1]) {
-    wheelPoint.set(side * 0.85, 0.03, -1.32).applyQuaternion(model.root.quaternion).add(model.root.position)
+    wheelPoint.set(side * REAR_WHEEL.x, 0.03, REAR_WHEEL.z).applyQuaternion(model.root.quaternion).add(model.root.position)
     effects.wheel(`${id}:${side}`, wheelPoint, sliding)
   }
 }
