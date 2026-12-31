@@ -7,6 +7,7 @@ import { HANDHELD } from './device.ts'
 import { Effects } from './effects.ts'
 import { Minimap, el, formatTime, renderPlayers, setText } from './hud.ts'
 import { LapCounter } from './lap.ts'
+import { LookControls, REST } from './look.ts'
 import { MAPS } from './maps.ts'
 import { Connection, RemoteTimeline } from './net.ts'
 import { RaceHud } from './raceHud.ts'
@@ -106,12 +107,14 @@ function keepSmooth(dt: number, now: number) {
 const held = new Set<string>()
 const DRIVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']
 const touch = new TouchControls()
+const look = new LookControls()
 const canReset = () => !frozen(performance.now()) && !finished()
 addEventListener('keydown', (e) => {
   if (!me || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return
   if (DRIVE_KEYS.includes(e.code)) { held.add(e.code); touch.show(false); e.preventDefault() }
   if (e.code === 'KeyR' && !e.repeat && canReset()) resetCar()
+  if (e.code === 'KeyC') look.reset()
 })
 addEventListener('keyup', (e) => held.delete(e.code))
 addEventListener('blur', () => { held.clear(); touch.release() })
@@ -126,6 +129,10 @@ function readControls(): Controls {
   }
 }
 el('reset').addEventListener('click', () => { if (me && canReset()) resetCar() })
+el('reset-view').addEventListener('click', (e) => {
+  ;(e.currentTarget as HTMLElement).blur() // so Space goes back to drifting
+  look.reset()
+})
 // iPhones only allow this for videos, so the button appears only where it works.
 el('fullscreen').hidden = !document.fullscreenEnabled
 el('fullscreen').addEventListener('click', () => {
@@ -180,6 +187,9 @@ const inRace = () => race.phase === 'racing' && !!myEntry()
 const frozen = (time: number) => inRace() && time < goAt
 /** Our race is over and the results are up. */
 const finished = () => !practising && !!myEntry() && (race.phase === 'results' || myFinish?.startAt === race.startAt)
+
+/** Looking around is for practice and the grid. The camera heads back just before "GO", to be behind the car in time. */
+const canLook = (time: number) => !!me && !finished() && (!inRace() || time < goAt - 1000)
 
 /** Put everyone on another map: we go to our grid spot, the others appear once they have loaded it. */
 function changeMap(id: MapId) {
@@ -316,9 +326,9 @@ el('copy').addEventListener('click', async (e) => {
 })
 
 // ---------- Camera ----------
-const view = { yaw: 0, y: 0, fov: 60, orbit: 0, ready: false }
+const view = { yaw: 0, y: 0, fov: 60, orbit: 0, lift: REST.lift, distance: REST.distance, ready: false }
 const focus = new THREE.Vector3()
-function snapCamera() { view.ready = false }
+function snapCamera() { view.ready = false; look.reset() }
 
 function chase(dt: number, position: THREE.Vector3, body: CarBody, orbiting: boolean) {
   const speed = Math.hypot(body.vx, body.vz)
@@ -326,16 +336,25 @@ function chase(dt: number, position: THREE.Vector3, body: CarBody, orbiting: boo
   const forward = body.vx * Math.sin(body.heading) + body.vz * Math.cos(body.heading)
   const travel = forward > 4 ? wrapAngle(Math.atan2(body.vx, body.vz) - body.heading) : 0
   const yaw = body.heading + travel * 0.55
-  if (!view.ready) Object.assign(view, { yaw, y: position.y, fov: 60, orbit: 0, ready: true })
+  if (!view.ready) Object.assign(view, { yaw, y: position.y, fov: 60, orbit: 0, lift: REST.lift, distance: REST.distance, ready: true })
   view.yaw += wrapAngle(yaw - view.yaw) * (1 - Math.exp(-6.5 * dt))
   view.y += (position.y - view.y) * (1 - Math.exp(-10 * dt))
   view.fov += (58 + 17 * Math.min(1, speed / TOP_SPEED) ** 1.5 - view.fov) * (1 - Math.exp(-3 * dt))
   // Circle the car once its race is done, and swing back behind it afterwards.
   if (orbiting) view.orbit += dt * 0.3
+  else if (look.moved) view.orbit += (look.orbit - view.orbit) * (1 - Math.exp(-18 * dt))
   else view.orbit = wrapAngle(view.orbit) * Math.exp(-5 * dt)
-  const ahead = 5 * Math.max(0, 1 - Math.abs(view.orbit) * 2)
-  const back = 6.6, sin = Math.sin(view.yaw + view.orbit), cos = Math.cos(view.yaw + view.orbit)
-  camera.position.set(position.x - sin * back, view.y + 2.65, position.z - cos * back)
+  const ease = 1 - Math.exp((look.moved ? -18 : -5) * dt)
+  view.lift += (look.lift - view.lift) * ease
+  view.distance += (look.distance - view.distance) * ease
+  // Look up the road when driving normally, and at the car itself when viewing it from elsewhere.
+  const away = Math.hypot(view.orbit, view.lift - REST.lift, (view.distance - REST.distance) / 4)
+  const ahead = 5 * Math.max(0, 1 - away * 2)
+  const back = view.distance * Math.cos(view.lift), sin = Math.sin(view.yaw + view.orbit), cos = Math.cos(view.yaw + view.orbit)
+  const x = position.x - sin * back, z = position.z - cos * back
+  // Stay above the road or the hillside, whichever way the car is seen from.
+  const y = Math.max(view.y + 1.05 + view.distance * Math.sin(view.lift), world.terrain(x, z).height + 0.65)
+  camera.position.set(x, y, z)
   camera.lookAt(position.x + sin * ahead, view.y + 1.05, position.z + cos * ahead)
   focus.set(position.x + sin * 45, position.y, position.z + cos * 45)
 }
@@ -411,7 +430,9 @@ function frame(now: number) {
     me.lastForward = forward
     rearWheels(me.info.id, model, shown.slide > 0.45 && Math.abs(forward) > 8)
     minimap.move(me.info.id, me.info.slot, shown.x, shown.z, true)
+    look.allow(canLook(now))
     chase(dt, model.root.position, shown, finished())
+    el('reset-view').hidden = !look.moved
     const distance = lap.distance(locate(shown.x, shown.z).progress)
     const parked = Math.hypot(me.body.vx, me.body.vz) < 0.05
     connection.send(now, parked, () => {
@@ -462,5 +483,5 @@ function frame(now: number) {
 requestAnimationFrame(frame)
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { game: { draw, loadMap, renderer, camera, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
+  Object.assign(window, { game: { draw, loadMap, renderer, camera, look, scene, others, lap, held, get race() { return race }, connection, get me() { return me }, get ratio() { return ratio } } })
 }

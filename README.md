@@ -13,6 +13,9 @@ npm run dev      # play locally at http://localhost:5173
 npm test
 ```
 
+Before a race and during practice, drag to look around the car and scroll or pinch to move closer.
+Press C or **Reset view** to go back behind it.
+
 Phones work too, with on-screen steering and pedals. To try one on the same Wi-Fi, run
 `npm run dev -- --host` and open the "Network" address it prints.
 

@@ -383,5 +383,5 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
     release(world)
     surroundings.dispose()
   }
-  return { follow, dispose }
+  return { follow, dispose, terrain }
 }
