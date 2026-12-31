@@ -303,8 +303,14 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
   sun.castShadow = true
   const shadowSize = HANDHELD ? 2048 : 4096
   sun.shadow.mapSize.set(shadowSize, shadowSize)
+  // Three.js would pair the depths with a full-colour picture nobody looks at. A smaller format for each saves 80 MB.
+  sun.shadow.map = new THREE.WebGLRenderTarget(shadowSize, shadowSize, { format: THREE.RedFormat })
+  const depths = sun.shadow.map.depthTexture = new THREE.DepthTexture(shadowSize, shadowSize, THREE.UnsignedShortType)
+  depths.compareFunction = THREE.LessEqualCompare
+  depths.minFilter = depths.magFilter = THREE.LinearFilter
   const reach = 95
   Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 420 })
+  sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.bias = -0.0005
   sun.shadow.normalBias = 0.09
   sun.shadow.radius = 2

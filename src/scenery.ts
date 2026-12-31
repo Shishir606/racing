@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { HANDHELD } from './device.ts'
 import type { Theme } from './maps.ts'
-import { boulder, broadleaf, cactus, conifer, firTexture, grassTexture, leafTexture, tuft, type Plant } from './plants.ts'
+import { boulder, broadleaf, cactus, conifer, firTexture, freeOnceLoaded, grassTexture, leafTexture, tuft, type Plant } from './plants.ts'
 import { seeded } from './random.ts'
 import { detail, plantMaterial } from './surfaces.ts'
 import { BARRIER, EDGE, SAMPLES, sampleAt, trackLength, vergeDrop } from './track.ts'
@@ -19,6 +19,7 @@ export function canvasTexture(w: number, h: number, anisotropy: number, draw: (c
   t.colorSpace = THREE.SRGBColorSpace
   t.wrapS = t.wrapT = THREE.RepeatWrapping
   t.anisotropy = anisotropy
+  freeOnceLoaded(t)
   return t
 }
 

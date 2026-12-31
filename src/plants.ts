@@ -34,6 +34,11 @@ class Cards {
   }
 }
 
+/** Drop the drawing once the graphics card has its own copy. Every map draws its textures afresh. */
+export function freeOnceLoaded(t: THREE.CanvasTexture<HTMLCanvasElement>) {
+  t.onUpdate = () => { t.image.width = t.image.height = 0 }
+}
+
 function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D, rand: () => number) => void) {
   const canvas = document.createElement('canvas')
   canvas.width = w; canvas.height = h
@@ -41,6 +46,7 @@ function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D, rand:
   const t = new THREE.CanvasTexture(canvas)
   t.colorSpace = THREE.SRGBColorSpace
   t.anisotropy = 4
+  freeOnceLoaded(t)
   return t
 }
 const grey = (v: number) => `rgb(${Math.round(v * 255)},${Math.round(v * 255)},${Math.round(v * 235)})`

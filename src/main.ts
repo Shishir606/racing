@@ -16,7 +16,8 @@ import { loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAn
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
-const renderer = new THREE.WebGLRenderer({ canvas: el<HTMLCanvasElement>('view'), powerPreference: 'high-performance' })
+// The scene is drawn into `picture` below, so the page's own canvas needs no depth buffer.
+const renderer = new THREE.WebGLRenderer({ canvas: el<HTMLCanvasElement>('view'), depth: false, powerPreference: 'high-performance' })
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
@@ -26,8 +27,11 @@ const effects = new Effects(scene)
 const minimap = new Minimap()
 
 // Draw in high dynamic range first, so bright things can glow before being fitted to the screen.
-const picture = new THREE.WebGLRenderTarget(1, 1, { samples: HANDHELD ? 2 : 4, type: THREE.HalfFloatType })
+// These are the game's largest buffers: this format packs a pixel into 4 bytes, half of what HalfFloatType takes.
+const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type } as const
+const picture = new THREE.WebGLRenderTarget(1, 1, { samples: HANDHELD ? 2 : 4, ...HDR })
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.1)
+for (const t of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) Object.assign(t.texture, HDR)
 const output = new OutputPass()
 output.renderToScreen = true
 // Soft leaf edges leave the picture slightly see-through; keep the page behind from showing.
