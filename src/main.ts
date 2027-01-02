@@ -12,7 +12,7 @@ import { LookControls, REST } from './look.ts'
 import { MAPS } from './maps.ts'
 import { Connection, RemoteTimeline } from './net.ts'
 import { RaceHud } from './raceHud.ts'
-import { CAR_HALF_WIDTH, STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
+import { CAR_HALF_WIDTH, STEP, TOP_SPEED, handbrake, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
 import { Sound } from './sound.ts'
 import { TouchControls } from './touch.ts'
 import { BARRIER, EDGE, loadTrack, locate, placeOnTrack, sampleAt, trackLength, sampleCount, wrapAngle } from './track.ts'
@@ -451,7 +451,7 @@ function frame(now: number) {
     me.lastForward = forward
     rearWheels(me.info.id, model, shown.slide > 0.45 && Math.abs(forward) > 8)
     sound.live?.update(dt, {
-      speed: Math.abs(forward), throttle: finished() ? 0 : input.throttle, slide: shown.slide,
+      speed: Math.abs(forward), throttle: finished() ? 0 : input.throttle * (1 - 0.8 * handbrake(input, forward)), slide: shown.slide,
       offRoad: Math.abs(lateral) > EDGE + 0.6, scraping: againstBarrier(lateral),
     })
     minimap.move(me.info.id, me.info.slot, shown.x, shown.z, true)

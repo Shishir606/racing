@@ -17,6 +17,12 @@ const BRAKE = 46
 const REVERSE_SPEED = 12
 export const CAR_HALF_WIDTH = 1.1
 
+/**
+ * How firmly the drift button, which works like a handbrake, holds the rear wheels: 0 to 1. It lets go at low speed,
+ * so a driver with the gas down never grinds to a halt.
+ */
+export const handbrake = (input: Controls, forward: number) => (input.drift ? Math.min(1, Math.max(0, (forward - 6) / 6)) : 0)
+
 const damp = (rate: number) => 1 - Math.exp(-rate * STEP)
 
 export function spawn(slot: number): CarBody {
@@ -55,15 +61,19 @@ export function stepCar(car: CarBody, input: Controls) {
   const offRoad = Math.abs(hit.lateral) > EDGE + 0.6
   const top = offRoad ? TOP_SPEED * 0.5 : TOP_SPEED
 
+  // Locked rear wheels drag the car down, more so at speed, and can't pass on the engine's power.
+  const locked = handbrake(input, forward)
+  forward -= (3 + 0.18 * forward) * locked * STEP
+
   if (input.throttle > 0) {
     if (forward < 0) forward += BRAKE * STEP
-    else if (forward < top) forward += ACCEL * input.throttle * (1 - (forward / top) ** 2) * STEP
+    else if (forward < top) forward += ACCEL * input.throttle * (1 - locked) * (1 - (forward / top) ** 2) * STEP
   }
   if (input.brake > 0) {
     if (forward > 0.5) forward = Math.max(0, forward - BRAKE * input.brake * STEP)
     else forward = Math.max(-REVERSE_SPEED, forward - 14 * STEP)
   }
-  if (!input.throttle && !input.brake) forward *= Math.exp(-0.45 * STEP)
+  if (!input.throttle && !input.brake) forward *= Math.exp(-0.45 * (1 - locked) * STEP)
   if (forward > top) forward -= (forward - top) * damp(2.2)
 
   car.vx = fx * forward + fz * side

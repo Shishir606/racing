@@ -146,6 +146,29 @@ for (const [id, map] of Object.entries(MAPS)) {
   })
 }
 
+test('drifting always slows the car, and turns it more tightly', () => {
+  loadTrack(MAPS.hills.points)
+  const drive = (speed: number, throttle: number, steer: number, drift: boolean) => {
+    const car = spawn(0), { x, z, heading } = car
+    car.vx = Math.sin(heading) * speed
+    car.vz = Math.cos(heading) * speed
+    let turned = 0
+    for (let i = 0; i < 1 / STEP; i++) {
+      const before = car.heading
+      stepCar(car, { throttle, brake: 0, steer, drift })
+      turned += wrapAngle(car.heading - before)
+      Object.assign(car, { x, z }) // stay on the road, clear of the barriers
+    }
+    return { speed: Math.hypot(car.vx, car.vz), turned }
+  }
+  for (const speed of [20, 30, 45, TOP_SPEED]) for (const throttle of [0, 1]) for (const steer of [0, 1]) {
+    const drifting = drive(speed, throttle, steer, true)
+    assert.ok(drifting.speed < speed * 0.85, `${speed} m/s became ${drifting.speed} with throttle ${throttle} and steer ${steer}`)
+    if (steer && throttle) assert.ok(drifting.turned > drive(speed, throttle, steer, false).turned * 1.2)
+  }
+  assert.ok(drive(0, 1, 0, true).speed > 5, 'can still pull away')
+})
+
 test('engine recordings match their description', () => {
   const bytes = statSync(new URL('../src/assets/engine.pcm', import.meta.url)).size
   assert.equal(bytes, 2 * ENGINE_LOOPS.reduce((sum, loop) => sum + loopLength(loop), 0), 'rerun tools/buildEngine.ts')

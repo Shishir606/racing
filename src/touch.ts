@@ -46,8 +46,7 @@ export class TouchControls {
 
   read(): Controls {
     const brake = this.holding('brake'), drift = this.holding('drift')
-    // Drift keeps the power on, so the same thumb can roll up from the accelerator.
-    return { throttle: (this.holding('gas') || drift) && !brake ? 1 : 0, brake: brake ? 1 : 0, steer: this.steer, drift }
+    return { throttle: this.holding('gas') && !brake ? 1 : 0, brake: brake ? 1 : 0, steer: this.steer, drift }
   }
 
   private holding(what: 'steer' | Pedal) { return [...this.fingers.values()].includes(what) }
