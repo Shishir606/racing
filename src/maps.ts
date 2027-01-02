@@ -1,5 +1,6 @@
 import { MathUtils } from 'three'
 import type { MapId } from '../shared/protocol.ts'
+import { EIFEL_LAND, EIFEL_POINTS } from './eifel.ts'
 import type { Surface } from './surfaces.ts'
 
 /** Centre line control point: x, height, z. The first is the start line; leave 60 m of straight before it. */
@@ -34,7 +35,7 @@ export interface Theme {
   accentGlow: number
   /** How much of the sky is cloudy (0 to 1), and the clouds' lit and shaded colours. */
   clouds: { cover: number; lit: string; shade: string }
-  scenery: 'groves' | 'desert' | 'pines' | 'city'
+  scenery: 'groves' | 'woods' | 'desert' | 'pines' | 'city'
   snowfall?: boolean
 }
 
@@ -43,6 +44,17 @@ export interface GameMap { name: string; blurb: string; points: Point[]; theme: 
 const smooth = MathUtils.smoothstep
 const roll = (x: number, z: number) =>
   Math.sin(x * 0.017 + 1.3) * Math.cos(z * 0.014 - 0.6) * 5 + Math.sin(x * 0.031 - z * 0.023) * 2.5
+
+/** Height of the real land around the Eifel circuit, blending smoothly between the surveyed points. */
+function eifelLand(x: number, z: number) {
+  const columns = EIFEL_LAND[0].length, rows = EIFEL_LAND.length
+  const u = x / 100 + (columns - 1) / 2, v = z / 100 + (rows - 1) / 2, c = Math.floor(u), r = Math.floor(v)
+  const weights = (f: number) => [(1 - f) ** 3, 3 * f ** 3 - 6 * f ** 2 + 4, -3 * f ** 3 + 3 * f ** 2 + 3 * f + 1, f ** 3].map((w) => w / 6)
+  const across = weights(u - c), along = weights(v - r), within = (i: number, n: number) => Math.min(n - 1, Math.max(0, i))
+  let height = 0
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) height += EIFEL_LAND[within(r + j - 1, rows)][within(c + i - 1, columns)] * across[i] * along[j]
+  return height
+}
 
 /** Points for a street circuit: straight streets joined by corners of the given radius. */
 function streets(start: Point, corners: [x: number, y: number, z: number, radius: number][]): Point[] {
@@ -157,6 +169,23 @@ export const MAPS: Record<MapId, GameMap> = {
       clouds: { cover: 0.42, lit: '#5a4a78', shade: '#1c1a38' },
       surface: 'paving', wet: true, exposure: 1.05,
       scenery: 'city',
+    },
+  },
+
+  eifel: {
+    name: 'Eifel Grand Prix',
+    blurb: 'A real 5.1 km circuit. Two long laps',
+    points: EIFEL_POINTS,
+    theme: {
+      sun: [-0.35, 0.62, 0.7], sunColor: '#fff0dc', sunIntensity: 2.9, glow: '#fff0d6',
+      sky: { horizon: '#d3dde2', middle: '#93b3cb', zenith: '#47749f', stars: 0 },
+      ambient: ['#f4f6f4', '#a3a888', 0.8], reflected: '#62795a', fog: [180, 760],
+      ground: ['#62783a', '#4a6430'],
+      land: eifelLand,
+      asphalt: '#4f5154', kerb: '#d8352c', accent: '#f2c230', accentGlow: 0,
+      clouds: { cover: 0.66, lit: '#fbfcfd', shade: '#8795a3' },
+      surface: 'grass', exposure: 0.98,
+      scenery: 'woods',
     },
   },
 }

@@ -1,15 +1,23 @@
 import { MAP_IDS, type MapId, type PlayerInfo, type RaceEntrant, type RaceInfo } from '../shared/protocol.ts'
 
-export const RACE_LAPS = 3
 /** Long enough for everyone to hear about the start and see 3, 2, 1. */
 export const COUNTDOWN_MS = 4000
-/** Once somebody finishes, the rest have this long to cross the line. */
-export const FINISH_WINDOW_MS = 30_000
-export const MAX_RACE_MS = 5 * 60_000
 /** A dropped racer can rejoin within this time before the race stops waiting for them. */
 export const DROP_GRACE_MS = 8000
-/** Faster than the car can physically lap; rejects nonsense times. */
-const MIN_LAP_MS = 15_000
+
+interface Rules {
+  laps: number
+  /** Faster than the car can physically lap; rejects nonsense times. */
+  minLapMs: number
+  /** Once somebody finishes, the rest have this long to cross the line. */
+  finishWindowMs: number
+  maxRaceMs: number
+}
+const SHORT: Rules = { laps: 3, minLapMs: 15_000, finishWindowMs: 30_000, maxRaceMs: 5 * 60_000 }
+export const RULES: Record<MapId, Rules> = {
+  hills: SHORT, canyon: SHORT, peak: SHORT, city: SHORT,
+  eifel: { laps: 2, minLapMs: 80_000, finishWindowMs: 60_000, maxRaceMs: 10 * 60_000 },
+}
 
 interface Entrant extends RaceEntrant { key: string; goneAt?: number }
 
@@ -20,6 +28,8 @@ export class Race {
   startAt = 0
   finishBy?: number
   entrants: Entrant[] = []
+
+  private get rules() { return RULES[this.map] }
 
   start(players: (PlayerInfo & { key: string })[], now: number) {
     if (this.phase === 'racing' || !players.length) return false
@@ -40,10 +50,11 @@ export class Race {
   finish(key: string, startAt: number, time: number, best: number, now: number) {
     const entrant = this.entrants.find((e) => e.key === key)
     if (this.phase !== 'racing' || startAt !== this.startAt || !entrant || entrant.time !== undefined) return false
-    if (!(time >= RACE_LAPS * MIN_LAP_MS && time <= now - this.startAt + 500 && best >= MIN_LAP_MS && best <= time)) return false
+    const { laps, minLapMs, finishWindowMs } = this.rules
+    if (!(time >= laps * minLapMs && time <= now - this.startAt + 500 && best >= minLapMs && best <= time)) return false
     entrant.time = time
     entrant.best = best
-    this.finishBy ??= now + FINISH_WINDOW_MS
+    this.finishBy ??= now + finishWindowMs
     this.settle(now)
     return true
   }
@@ -63,7 +74,7 @@ export class Race {
   settle(now: number) {
     if (this.phase !== 'racing') return false
     const waiting = this.entrants.some((e) => e.time === undefined && !(e.goneAt !== undefined && now >= e.goneAt + DROP_GRACE_MS))
-    if (waiting && now < (this.finishBy ?? Infinity) && now < this.startAt + MAX_RACE_MS) return false
+    if (waiting && now < (this.finishBy ?? Infinity) && now < this.startAt + this.rules.maxRaceMs) return false
     this.phase = this.entrants.some((e) => e.time !== undefined) ? 'results' : 'lobby'
     return true
   }
@@ -75,12 +86,12 @@ export class Race {
       .filter((e) => e.time === undefined && e.goneAt !== undefined)
       .map((e) => e.goneAt! + DROP_GRACE_MS)
       .filter((t) => t > now)
-    return Math.min(this.startAt + MAX_RACE_MS, this.finishBy ?? Infinity, ...drops)
+    return Math.min(this.startAt + this.rules.maxRaceMs, this.finishBy ?? Infinity, ...drops)
   }
 
   info(hostId: number): RaceInfo {
     return {
-      phase: this.phase, map: this.map, hostId, startAt: this.startAt, finishBy: this.finishBy, laps: RACE_LAPS,
+      phase: this.phase, map: this.map, hostId, startAt: this.startAt, finishBy: this.finishBy, laps: this.rules.laps,
       entrants: this.entrants.map(({ id, name, slot, time, best }) => ({ id, name, slot, time, best })),
     }
   }

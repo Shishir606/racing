@@ -26,16 +26,22 @@ export function renderPlayers(players: PlayerInfo[], myId: number) {
   }))
 }
 
+/** Lines and dots are sized for a track about 480 m across, and grow with larger ones to look the same. */
+function mapScale(points: Point[]) {
+  const { width, height } = outline(points, 0)
+  return Math.max(1, Math.max(width, height) / 480)
+}
+
 /** Draw a track into an SVG as a white line on a dark edge. */
 export function drawTrack(svg: SVGSVGElement, points: Point[]) {
-  const { path: d, viewBox } = outline(points, 22)
+  const scale = mapScale(points), { path: d, viewBox } = outline(points, 22 * scale)
   svg.setAttribute('viewBox', viewBox)
   svg.replaceChildren(...([['rgba(20,28,40,.75)', 26], ['#fff', 13]] as const).map(([color, width]) => {
     const path = document.createElementNS(SVG, 'path')
     path.setAttribute('d', d)
     path.setAttribute('fill', 'none')
     path.setAttribute('stroke', color)
-    path.setAttribute('stroke-width', String(width))
+    path.setAttribute('stroke-width', String(width * scale))
     path.setAttribute('stroke-linejoin', 'round')
     return path
   }))
@@ -45,9 +51,11 @@ export function drawTrack(svg: SVGSVGElement, points: Point[]) {
 export class Minimap {
   private readonly svg = el<SVGSVGElement>('map')
   private readonly dots = new Map<number, SVGCircleElement>()
+  private scale = 1
 
   show(points: Point[]) {
     this.dots.clear()
+    this.scale = mapScale(points)
     drawTrack(this.svg, points)
   }
 
@@ -55,10 +63,10 @@ export class Minimap {
     let dot = this.dots.get(id)
     if (!dot) {
       dot = document.createElementNS(SVG, 'circle')
-      dot.setAttribute('r', mine ? '17' : '14')
+      dot.setAttribute('r', String((mine ? 17 : 14) * this.scale))
       dot.setAttribute('fill', CAR_COLORS[slot])
       dot.setAttribute('stroke', mine ? '#fff' : '#1a2230')
-      dot.setAttribute('stroke-width', '5')
+      dot.setAttribute('stroke-width', String(5 * this.scale))
       this.dots.set(id, dot)
       this.svg.append(dot)
     }

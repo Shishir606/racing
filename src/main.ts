@@ -15,7 +15,7 @@ import { RaceHud } from './raceHud.ts'
 import { CAR_HALF_WIDTH, STEP, TOP_SPEED, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
 import { Sound } from './sound.ts'
 import { TouchControls } from './touch.ts'
-import { BARRIER, EDGE, loadTrack, locate, placeOnTrack, sampleAt, trackLength, SAMPLES, wrapAngle } from './track.ts'
+import { BARRIER, EDGE, loadTrack, locate, placeOnTrack, sampleAt, trackLength, sampleCount, wrapAngle } from './track.ts'
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
@@ -176,7 +176,7 @@ function removeRemote(id: number) {
 function resetCar() {
   if (!me) return
   const hit = locate(me.body.x, me.body.z)
-  const s = sampleAt(Math.round(hit.progress * SAMPLES))
+  const s = sampleAt(Math.round(hit.progress * sampleCount))
   me.body = { x: s.x, z: s.z, heading: Math.atan2(s.tx, s.tz), vx: 0, vz: 0, steer: 0, slide: 0 }
   me.previous = { ...me.body }
 }
@@ -373,7 +373,7 @@ function chase(dt: number, position: THREE.Vector3, body: CarBody, orbiting: boo
 
 /** Slow flyover behind the menu. */
 function flyover(time: number) {
-  const i = (time * 9 / trackLength) * SAMPLES
+  const i = (time * 9 / trackLength) * sampleCount
   const point = (k: number) => {
     const a = sampleAt(Math.floor(k)), b = sampleAt(Math.floor(k) + 1), f = k - Math.floor(k)
     return new THREE.Vector3(a.x, a.y, a.z).lerp(new THREE.Vector3(b.x, b.y, b.z), f)

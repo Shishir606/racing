@@ -5,7 +5,7 @@ import type { Theme } from './maps.ts'
 import { boulder, broadleaf, cactus, conifer, firTexture, freeOnceLoaded, grassTexture, leafTexture, tuft, type Plant } from './plants.ts'
 import { seeded } from './random.ts'
 import { detail, plantMaterial } from './surfaces.ts'
-import { BARRIER, EDGE, SAMPLES, sampleAt, trackLength, vergeDrop } from './track.ts'
+import { BARRIER, EDGE, sampleAt, sampleCount, samples, trackLength, vergeDrop } from './track.ts'
 
 export type Terrain = (x: number, z: number) => { height: number; distance: number }
 export type GroundColor = (x: number, z: number) => THREE.Color
@@ -24,6 +24,20 @@ export function canvasTexture(w: number, h: number, anisotropy: number, draw: (c
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
+/** How far this map's fog lets anything be seen. */
+let sight = Infinity
+
+/** Add a batch of things that is only drawn while some of it is within `range` of the camera. */
+function addWithin(scene: THREE.Object3D, mesh: THREE.InstancedMesh, range: number) {
+  mesh.computeBoundingSphere()
+  const { center, radius } = mesh.boundingSphere!
+  const lod = new THREE.LOD()
+  lod.position.copy(center)
+  mesh.position.copy(center).negate()
+  lod.addLevel(mesh, 0)
+  lod.addLevel(new THREE.Object3D(), range + radius)
+  scene.add(lod)
+}
 /** Batch by area so things outside the view or the shadow map are skipped. */
 const byArea = <T extends { x: number; z: number }>(all: T[]) =>
   Map.groupBy(all, (t) => `${Math.floor(t.x / 190)},${Math.floor(t.z / 190)}`).values()
@@ -38,15 +52,17 @@ function place(scene: THREE.Object3D, all: Spot[], g: THREE.BufferGeometry, mat:
       if (shades) mesh.setColorAt(i, color.set(shades[0]).lerp(new THREE.Color(shades[1]), (t.turn * 7) % 1))
     })
     mesh.castShadow = mesh.receiveShadow = true
-    scene.add(mesh)
+    addWithin(scene, mesh, sight)
   }
 }
 
-/** Trees in groves, leaving open ground between them. */
+/** Trees in groves, leaving open ground between them. `count` is for a small map; larger ones get more. */
 function groves(terrain: Terrain, rand: () => number, count: number, clearance: number, threshold: number) {
   const spots: Spot[] = []
-  for (let tries = 0; spots.length < count && tries < 9000; tries++) {
-    const x = (rand() - 0.5) * 760, z = (rand() - 0.5) * 760
+  const [width, depth] = (['x', 'z'] as const).map((k) => Math.max(760, 300 + 2 * Math.max(...samples.map((s) => Math.abs(s[k])))))
+  const more = (width * depth) / 760 ** 2
+  for (let tries = 0; spots.length < count * more && tries < 9000 * more; tries++) {
+    const x = (rand() - 0.5) * width, z = (rand() - 0.5) * depth
     const grove = Math.sin(x * 0.028 + 2) * Math.cos(z * 0.031) + (rand() - 0.5) * 0.9
     if (grove < threshold) continue
     const { height, distance } = terrain(x, z)
@@ -70,13 +86,13 @@ function forest(scene: THREE.Object3D, spots: Spot[], kinds: Plant[], map: THREE
   })
 }
 
-/** Grass along the track, thickest where the camera passes. It shrinks away in the distance. */
+/** Grass along the track, thickest where the camera passes. It shrinks away in the distance. `count` is for 720 samples. */
 function verges(scene: THREE.Object3D, terrain: Terrain, rand: () => number, ground: GroundColor, count: number, size: number, tone: number) {
-  if (HANDHELD) count *= 0.45
+  count *= (sampleCount / 720) * (HANDHELD ? 0.45 : 1)
   const areas = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>()
   const q = new THREE.Quaternion(), scale = new THREE.Vector3(), at = new THREE.Vector3()
   for (let i = 0; i < count; i++) {
-    const s = sampleAt(Math.floor(rand() * SAMPLES)), side = rand() < 0.5 ? -1 : 1, along = (rand() - 0.5) * 3
+    const s = sampleAt(Math.floor(rand() * sampleCount)), side = rand() < 0.5 ? -1 : 1, along = (rand() - 0.5) * 3
     const l = side * (EDGE + 0.55 + rand() ** 1.5 * 19)
     const x = s.x + s.tz * l + s.tx * along, z = s.z - s.tx * l + s.tz * along
     const land = terrain(x, z)
@@ -98,21 +114,15 @@ function verges(scene: THREE.Object3D, terrain: Terrain, rand: () => number, gro
     const mesh = new THREE.InstancedMesh(g, material, list.length)
     list.forEach(({ m, c }, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, c) })
     mesh.receiveShadow = true
-    // Skip patches that have faded out entirely.
-    mesh.computeBoundingSphere()
-    const { center, radius } = mesh.boundingSphere!
-    const lod = new THREE.LOD()
-    lod.position.copy(center)
-    mesh.position.copy(center).negate()
-    lod.addLevel(mesh, 0)
-    lod.addLevel(new THREE.Object3D(), 85 + radius)
-    scene.add(lod)
+    // Patches have faded out entirely by this distance.
+    addWithin(scene, mesh, 85)
   }
 }
 
-function meadow(scene: THREE.Object3D, terrain: Terrain, rand: () => number, ground: GroundColor) {
-  const spots = groves(terrain, rand, 620, 21, 0.12)
-  const isTall = (s: Spot) => Math.sin(s.x * 0.02 + s.z * 0.017) > 0.1
+/** Open meadows with groves, or `wooded` country that is mostly firs. */
+function meadow(scene: THREE.Object3D, terrain: Terrain, rand: () => number, ground: GroundColor, wooded: boolean) {
+  const spots = groves(terrain, rand, wooded ? (HANDHELD ? 520 : 1050) : 620, 21, wooded ? -0.1 : 0.12)
+  const isTall = (s: Spot) => Math.sin(s.x * 0.02 + s.z * 0.017) > (wooded ? -0.45 : 0.1)
   forest(scene, spots.filter((s) => !isTall(s)), [broadleaf(1), broadleaf(2), broadleaf(3)], leafTexture(), '#5d4c3d', '#1f2f14', ['#7d9a45', '#557a37'])
   forest(scene, spots.filter(isTall), [conifer(1, false), conifer(2, false)], firTexture(), '#4f3f33', '#2a3b1f', ['#b8d0a0', '#8fae88'])
   verges(scene, terrain, rand, ground, 52000, 0.9, 2.5)
@@ -398,7 +408,7 @@ function city(scene: THREE.Object3D, terrain: Terrain, rand: () => number, aniso
   const lamps: THREE.Vector3[] = []
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tilt = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1)
   for (let i = 0; i < count; i++) {
-    const s = sampleAt(Math.round((i + 0.5) * (SAMPLES / count))), side = i % 2 ? -1 : 1
+    const s = sampleAt(Math.round((i + 0.5) * (sampleCount / count))), side = i % 2 ? -1 : 1
     const at = (l: number, y: number) => new THREE.Vector3(s.x + s.tz * l, s.y + y, s.z - s.tx * l)
     // The arm points along local -x, which must face the road.
     q.setFromAxisAngle(UP, Math.atan2(s.tx, s.tz) + (side > 0 ? 0 : Math.PI))
@@ -457,8 +467,9 @@ export function buildSnowfall(scene: THREE.Object3D) {
 /** Fill the land around the track. Returns where any street lamps hang. */
 export function buildScenery(scene: THREE.Object3D, theme: Theme, terrain: Terrain, ground: GroundColor, anisotropy: number): THREE.Vector3[] {
   const rand = seeded(42)
+  sight = theme.fog[1]
   if (theme.scenery === 'city') return city(scene, terrain, rand, anisotropy)
-  if (theme.scenery === 'groves') meadow(scene, terrain, rand, ground)
+  if (theme.scenery === 'groves' || theme.scenery === 'woods') meadow(scene, terrain, rand, ground, theme.scenery === 'woods')
   else if (theme.scenery === 'desert') desert(scene, terrain, rand, theme, ground)
   else pines(scene, terrain, rand)
   return []

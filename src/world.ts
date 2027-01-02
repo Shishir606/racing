@@ -5,24 +5,39 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildScenery, buildSnowfall, canvasTexture, type GroundColor, type Terrain } from './scenery.ts'
 import { detail, noiseTexture } from './surfaces.ts'
 import {
-  BARRIER, EDGE, ROAD_HALF, SAMPLES, SHOULDER, SHOULDER_DROP, sampleAt, samples, trackLength,
+  BARRIER, EDGE, ROAD_HALF, SHOULDER, SHOULDER_DROP, sampleAt, sampleCount, samples, trackLength,
 } from './track.ts'
 
-const WORLD_SIZE = 1100
+/** Metres between points of the land, and the size of the pieces it is drawn in. */
+const CELL = 5, PIECE = 44
 
 const smooth = THREE.MathUtils.smoothstep
 
-const terrainFor = (theme: Theme): Terrain => (x, z) => {
-  let nearest = Infinity, near = 0, sum = 0, weights = 0
-  for (let i = 0; i < SAMPLES; i += 2) {
-    const s = samples[i], d2 = (s.x - x) ** 2 + (s.z - z) ** 2
-    if (d2 < nearest) { nearest = d2; near = s.y }
-    const w = 1 / (d2 + 60) ** 2
-    sum += s.y * w; weights += w
+function terrainFor(theme: Theme): Terrain {
+  // On long tracks, sort the road into squares so each lookup only visits what is nearby. It has no say beyond 95 m.
+  const reach = sampleCount > 720 ? 100 : Infinity
+  const areas = Map.groupBy(samples.filter((_, i) => i % 2 === 0), (s) => Math.floor(s.x / reach) * 1000 + Math.floor(s.z / reach))
+  return (x, z) => {
+    let nearest = Infinity, near = 0, sum = 0, weights = 0
+    const column = Math.floor(x / reach), row = Math.floor(z / reach)
+    for (let c = column - 1; c <= column + 1; c++) for (let r = row - 1; r <= row + 1; r++) {
+      for (const s of areas.get(c * 1000 + r) ?? []) {
+        const d2 = (s.x - x) ** 2 + (s.z - z) ** 2
+        if (d2 >= reach ** 2) continue
+        if (d2 < nearest) { nearest = d2; near = s.y }
+        const w = ((1 - d2 / reach ** 2) / (d2 + 60)) ** 2
+        sum += s.y * w; weights += w
+      }
+    }
+    if (!weights) {
+      // Out here only the land matters, and roughly how far off the track is.
+      for (let i = 0; i < sampleCount; i += 12) nearest = Math.min(nearest, (samples[i].x - x) ** 2 + (samples[i].z - z) ** 2)
+      return { height: theme.land(x, z), distance: Math.max(reach, Math.sqrt(nearest)) }
+    }
+    const d = Math.sqrt(nearest)
+    const road = THREE.MathUtils.lerp(near, sum / weights, smooth(d, 16, 34)) - SHOULDER_DROP
+    return { height: THREE.MathUtils.lerp(road, theme.land(x, z), smooth(d, 22, 95)), distance: d }
   }
-  const d = Math.sqrt(nearest)
-  const road = THREE.MathUtils.lerp(near, sum / weights, smooth(d, 16, 34)) - SHOULDER_DROP
-  return { height: THREE.MathUtils.lerp(road, theme.land(x, z), smooth(d, 22, 95)), distance: d }
 }
 
 function groundColor(theme: Theme): GroundColor {
@@ -40,15 +55,15 @@ interface RibbonOptions { tile?: number; colored?: GroundColor; include?: (i: nu
 function ribbon(left: Rail, right: Rail, { tile = 14, colored, include }: RibbonOptions = {}) {
   const position: number[] = [], uv: number[] = [], color: number[] = [], index: number[] = []
   const repeats = Math.round(trackLength / tile)
-  for (let i = 0; i <= SAMPLES; i++) {
+  for (let i = 0; i <= sampleCount; i++) {
     const s = sampleAt(i)
     for (const [k, rail] of [left, right].entries()) {
       const x = s.x + s.tz * rail.lateral, z = s.z - s.tx * rail.lateral
       position.push(x, s.y + rail.rise, z)
-      uv.push(k, (i / SAMPLES) * repeats)
+      uv.push(k, (i / sampleCount) * repeats)
       if (colored) color.push(...colored(x, z).toArray())
     }
-    if (i < SAMPLES && (!include || include(i))) {
+    if (i < sampleCount && (!include || include(i))) {
       const a = i * 2
       index.push(a + 1, a + 3, a, a, a + 3, a + 2)
     }
@@ -126,14 +141,33 @@ function buildSky({ sky: colors, glow, clouds }: Theme, sun: THREE.Vector3) {
 }
 
 function buildTerrain(theme: Theme, terrain: Terrain, ground: GroundColor) {
-  const g = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 220, 220).rotateX(-Math.PI / 2)
+  const [across, along] = (['x', 'z'] as const).map((k) =>
+    PIECE * Math.ceil((2 * Math.max(550, 300 + Math.max(...samples.map((s) => Math.abs(s[k]))))) / CELL / PIECE))
+  const g = new THREE.PlaneGeometry(across * CELL, along * CELL, across, along).rotateX(-Math.PI / 2)
   const p = g.attributes.position
   for (let i = 0; i < p.count; i++) p.setY(i, terrain(p.getX(i), p.getZ(i)).height - 0.03)
   g.computeVertexNormals()
   const colors = new Float32Array(p.count * 3)
   for (let i = 0; i < p.count; i++) ground(p.getX(i), p.getZ(i)).toArray(colors, i * 3)
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  return g
+  g.deleteAttribute('uv')
+
+  // Pieces share the points above and differ only in which triangles they draw, so those out of view can be skipped.
+  const faces = g.index!.array, pieces: THREE.BufferGeometry[] = []
+  for (let row = 0; row < along; row += PIECE) for (let column = 0; column < across; column += PIECE) {
+    const index: number[] = [], box = new THREE.Box3(), corner = new THREE.Vector3()
+    for (let r = row; r < row + PIECE; r++) for (const i of faces.subarray((r * across + column) * 6, (r * across + column + PIECE) * 6)) {
+      index.push(i)
+      box.expandByPoint(corner.fromBufferAttribute(p, i))
+    }
+    const piece = new THREE.BufferGeometry()
+    for (const name of ['position', 'normal', 'color']) piece.setAttribute(name, g.attributes[name])
+    piece.setIndex(index)
+    piece.boundingBox = box
+    piece.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    pieces.push(piece)
+  }
+  return pieces
 }
 
 /** Cross-section of a steel crash barrier: a W-shaped beam facing the road. */
@@ -189,9 +223,9 @@ function buildRoad(scene: THREE.Object3D, theme: Theme, anisotropy: number, gras
   const every = 6
   const posts = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.12, 1.2, 0.16), new THREE.MeshStandardMaterial({ color: '#8f9497', roughness: 0.5, metalness: 0.6 }),
-    (SAMPLES / every) * 2)
+    (sampleCount / every) * 2)
   const m = new THREE.Matrix4()
-  for (let i = 0; i < SAMPLES / every; i++) {
+  for (let i = 0; i < sampleCount / every; i++) {
     const s = sampleAt(i * every)
     for (const side of [1, -1]) {
       const l = side * (BARRIER + 0.16)
@@ -320,9 +354,11 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
   const anisotropy = Math.min(HANDHELD ? 4 : 16, renderer.capabilities.getMaxAnisotropy())
   const grass = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), theme.surface, theme.cliff && { low: theme.cliff[0], high: theme.cliff[1] })
   const terrain = terrainFor(theme), ground = groundColor(theme)
-  const land = new THREE.Mesh(buildTerrain(theme, terrain, ground), grass)
-  land.receiveShadow = true
-  world.add(land)
+  for (const piece of buildTerrain(theme, terrain, ground)) {
+    const land = new THREE.Mesh(piece, grass)
+    land.receiveShadow = true
+    world.add(land)
+  }
   buildRoad(world, theme, anisotropy, grass, ground)
   buildStart(world, theme, anisotropy)
   const lamps = buildScenery(world, theme, terrain, ground, anisotropy)
