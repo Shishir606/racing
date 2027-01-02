@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { statSync } from 'node:fs'
 import { test } from 'node:test'
 import { COUNTDOWN_MS, DROP_GRACE_MS, FINISH_WINDOW_MS, MAX_RACE_MS, Race } from '../server/race.ts'
 import { LapCounter } from '../src/lap.ts'
 import { MAPS } from '../src/maps.ts'
 import { STEP, TOP_SPEED, spawn, stepCar } from '../src/physics.ts'
+import { ENGINE_LOOPS, loopLength } from '../src/engineLoops.ts'
 import { Gearbox } from '../src/sound.ts'
 import { BARRIER, SAMPLES, loadTrack, locate, sampleAt, samples, trackLength, wrapAngle } from '../src/track.ts'
 
@@ -140,6 +142,11 @@ for (const [id, map] of Object.entries(MAPS)) {
   })
 }
 
+test('engine recordings match their description', () => {
+  const bytes = statSync(new URL('../src/assets/engine.pcm', import.meta.url)).size
+  assert.equal(bytes, 2 * ENGINE_LOOPS.reduce((sum, loop) => sum + loopLength(loop), 0), 'rerun tools/buildEngine.ts')
+})
+
 test('engine revs climb through the gears without hunting', () => {
   const box = new Gearbox()
   const drive = (speed: number, throttle: number) => { for (let i = 0; i < 60; i++) box.update(1 / 60, speed, throttle) }
@@ -153,12 +160,12 @@ test('engine revs climb through the gears without hunting', () => {
     assert.ok(box.rpm >= idle - 1 && box.rpm <= 7000)
     if (box.gear !== gears.at(-1)) gears.push(box.gear)
   }
-  assert.deepEqual(gears, [0, 1, 2, 3, 4])
+  assert.deepEqual(gears, [0, 1, 2, 3])
   // Wavering around a change-up speed must not flick back and forth.
-  drive(26, 1)
+  drive(32, 1)
   const held = box.gear
   for (let i = 0; i < 200; i++) {
-    box.update(1 / 60, 24 + Math.sin(i) * 2, 1)
+    box.update(1 / 60, 30 + Math.sin(i) * 2, 1)
     assert.equal(box.gear, held)
   }
   drive(0, 0)

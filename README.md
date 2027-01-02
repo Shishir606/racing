@@ -40,6 +40,18 @@ The game is not affiliated with or endorsed by Porsche AG.
 
 `src/assets/car.glb` is made from the original download by `tools/buildCar.ts`, which explains how to run it.
 
+## The engine sound
+
+The engine is made from recordings of real 911s, all from Freesound:
+
+- [porsche001](https://freesound.org/people/djbono/sounds/18773/) and [porsche002](https://freesound.org/people/djbono/sounds/18774/)
+  by djbono, a 1989 911 Turbo, licensed under [Sampling Plus 1.0](https://creativecommons.org/licenses/sampling+/1.0/).
+  Please keep this credit and the one in the menu. The licence doesn't allow using the sound to advertise anything else.
+- [Porsche.MP3](https://freesound.org/people/mmplisskin/sounds/90404/) by mmplisskin, used for the idle, which is in the public domain (CC0).
+
+`src/assets/engine.pcm` is made from them by `tools/buildEngine.ts`, which explains how to run it.
+Tyres, wind and crashes are synthesised in the browser.
+
 ## Deploy
 
 One Node server hosts both the game and the race rooms. `render.yaml` sets it up on

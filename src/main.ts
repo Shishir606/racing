@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CODE_LENGTH, type CarState, type MapId, type PlayerInfo, type RaceInfo } from '../shared/protocol.ts'
+import engineUrl from './assets/engine.pcm?url'
 import { CarModel, REAR_WHEEL } from './carModel.ts'
 import { HANDHELD } from './device.ts'
 import { Effects } from './effects.ts'
@@ -27,7 +28,7 @@ const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2600)
 const effects = new Effects(scene)
 const minimap = new Minimap()
-const sound = new Sound()
+const sound = new Sound(engineUrl)
 
 // Draw in high dynamic range first, so bright things can glow before being fitted to the screen.
 // These are the game's largest buffers: this format packs a pixel into 4 bytes, half of what HalfFloatType takes.
