@@ -55,6 +55,7 @@ export class CarVoice {
   private readonly ctx: BaseAudioContext
   private readonly out: DynamicsCompressorNode
   private readonly noise: AudioBuffer
+  private readonly drive: GainNode
   private readonly engine: GainNode
   private readonly muffler: BiquadFilterNode
   private readonly bite: BiquadFilterNode
@@ -68,8 +69,9 @@ export class CarVoice {
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx
-    // Catches the peaks when a crash lands on top of a screaming engine.
-    this.out = new DynamicsCompressorNode(ctx, { threshold: -14, knee: 12, ratio: 6, attack: 0.004, release: 0.18 })
+    // Catches the peaks when a crash lands on top of a screaming engine. The engine alone stays below it, as being
+    // squashed would make it sound rough.
+    this.out = new DynamicsCompressorNode(ctx, { threshold: -7, knee: 4, ratio: 12, attack: 0.002, release: 0.2 })
     this.out.connect(ctx.destination)
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
@@ -82,6 +84,11 @@ export class CarVoice {
     this.bite = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.45, gain: 0 })
     // The microphone sat right behind the exhaust, which exaggerates the bass. Phones and laptops can't play that anyway.
     const distance = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 190, gain: -6 })
+    // Pushing the clean recording a little hard adds the rasp of full throttle without adding any hiss.
+    this.drive = new GainNode(ctx, { gain: 1 })
+    const rasp = new WaveShaperNode(ctx, { curve: Float32Array.from({ length: 2049 }, (_, i) => { const x = (i / 1024 - 1) * 2; return (Math.tanh(x + 0.25) - Math.tanh(0.25)) / 2 }), oversample: '4x' })
+    const noOffset = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 30 })
+    this.drive.connect(rasp).connect(noOffset).connect(this.muffler)
     this.muffler.connect(distance).connect(this.bite).connect(this.engine).connect(this.out)
 
     this.turbo = this.hiss('bandpass', 5000, 5)
@@ -103,7 +110,7 @@ export class CarVoice {
       // The exact revs after rounding to whole samples. Even a tiny error would let the loops slip out of step.
       const rpm = (loop.cycles * 120 * ENGINE_RATE) / length
       const gain = new GainNode(this.ctx, { gain: 0 })
-      gain.connect(this.muffler)
+      gain.connect(this.drive)
       // Each side plays a different part of the loop, always the same cylinder at the same moment, for width.
       const sources = [-0.45, 0.45].map((pan, i) => {
         const source = new AudioBufferSourceNode(this.ctx, { buffer, loop: true, playbackRate: this.gearbox.rpm / rpm })
@@ -145,15 +152,17 @@ export class CarVoice {
         : above ? clamp(Math.log(above / rpm) / Math.log(above / loop.rpm)) : 1
       this.ease(loop.gain.gain, share ** 0.7, 0.02)
     })
-    this.ease(this.muffler.frequency, 900 + 1600 * revs + load * (3500 + 9000 * revs), 0.05)
+    this.ease(this.muffler.frequency, 900 + 1200 * revs + load * (3000 + 5000 * revs), 0.05)
+    const push = 1 + load * (0.8 + 0.7 * boost)
+    this.ease(this.drive.gain, push, 0.05)
     this.ease(this.bite.gain, 3 + load * (3 + 3 * boost), 0.05)
-    this.ease(this.engine.gain, 0.36 + 0.14 * revs + load * (0.2 + 0.2 * revs + 0.1 * boost), 0.04)
+    this.ease(this.engine.gain, (0.42 + 0.16 * revs + load * (0.28 + 0.26 * revs + 0.12 * boost)) / push, 0.04)
     // The turbo's faint breathy whistle, which climbs as it spins up.
     this.ease(this.turbo.filter.frequency, 2800 + 4200 * boost, 0.05)
-    this.ease(this.turbo.gain.gain, 0.035 * boost * boost, 0.05)
+    this.ease(this.turbo.gain.gain, 0.01 * boost * boost, 0.05)
 
     this.ease(this.wind.filter.frequency, 250 + 900 * fast)
-    this.ease(this.wind.gain.gain, 0.13 * fast * fast)
+    this.ease(this.wind.gain.gain, 0.07 * fast * fast)
     this.ease(this.gravel.gain.gain, offRoad ? 0.8 * clamp(speed / 25) : 0, 0.05)
     this.ease(this.scrape.gain.gain, scraping ? 0.34 * clamp(speed / 30) : 0, 0.04)
 

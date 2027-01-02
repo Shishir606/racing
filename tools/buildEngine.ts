@@ -9,7 +9,7 @@
  * - porsche_mp3.wav, a 911 idling, by mmplisskin, CC0: https://freesound.org/people/mmplisskin/sounds/90404/
  *
  * In the recordings the revs never hold still. So this works out where every turn of the engine falls, evens out the
- * speed, and shuffles short runs of turns from around the same revs into a loop that holds steady.
+ * speed, averages many turns at the same revs to remove the noise, and makes a loop that holds steady.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -135,34 +135,54 @@ const turbo = evenOut('porsche002'), turbo2 = evenOut('porsche001'), idle = even
 console.log('second take matches the first:', align(turbo2, turbo, 2200, 4200).toFixed(2))
 console.log('idle matches the turbo:', align(idle, turbo, 0, 1750).toFixed(2))
 
+/** Hiss, rattle and street noise left in, compared with the recordings. None at all sounds like a synthesiser. */
+const NOISE = 0.2
+/** Harmonics of the engine cycle to look for. The sixth is the firing rate. */
+const HARMONICS = 160
+const COS = Float64Array.from({ length: PER_CYCLE }, (_, i) => Math.cos((2 * Math.PI * i) / PER_CYCLE))
+
 const loops = ENGINE_LOOPS.map(({ rpm, cycles }, index) => {
-  /** Cycles played in their original order before jumping elsewhere. */
-  const RUN = 2
-  const spread = [0.08, 0.16][index] ?? 0.11
-  const pool = (index === 0 ? [idle] : [turbo, turbo2]).flatMap((take) => {
-    const usable: { data: Float32Array; start: number; gain: number }[] = []
-    for (let c = 1; c + RUN + 1 < take.rpm.length; c++) {
-      if (Math.abs(take.rpm[c] / rpm - 1) > spread || Math.abs(take.rpm[c + RUN - 1] / rpm - 1) > spread) continue
-      const start = c * PER_CYCLE
-      usable.push({ data: take.data, start, gain: 0.1 / rms(take.data.subarray(start, start + RUN * PER_CYCLE)) })
-    }
-    return usable
-  })
-  const length = cycles * PER_CYCLE, loop = new Float32Array(length), FADE = PER_CYCLE / 3
-  let queue: typeof pool = [], previous: (typeof pool)[number] | undefined
-  for (let c = 0; c < cycles; c += RUN) {
-    if (!queue.length) queue = pool.map((p) => ({ p, k: random() })).sort((a, b) => a.k - b.k).map(({ p }) => p)
-    // Never the same run, or a close neighbour of it, twice in a row.
-    const pick = Math.max(0, queue.findIndex((p) => !previous || p.data !== previous.data || Math.abs(p.start - previous.start) > 2 * PER_CYCLE))
-    const [run] = queue.splice(pick, 1)
-    previous = run
-    for (let i = -FADE / 2; i < RUN * PER_CYCLE + FADE / 2; i++) {
-      const edge = Math.min(i + FADE / 2, RUN * PER_CYCLE + FADE / 2 - i) / FADE
-      const weight = edge >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * edge)
-      const to = Math.round(c * PER_CYCLE + i + length) % length
-      loop[to] += weight * run.gain * (run.data[Math.round(run.start + i)] ?? 0)
+  const takes = index === 0 ? [idle] : [turbo, turbo2]
+  const pool = takes.flatMap(({ data, rpm: revs }) => revs.flatMap((r, c) => {
+    const start = c * PER_CYCLE, off = Math.abs(r / rpm - 1)
+    if (c < 1 || c + 2 > revs.length || off > 0.13) return []
+    return [{ data, start, gain: 0.1 / rms(data.subarray(start, start + PER_CYCLE)), // The first take is noisier and overloads the microphone in places, so it only helps out.
+      weight: Math.exp(-((off / 0.06) ** 2)) * (data === turbo2.data ? 0.15 : 1) }]
+  }))
+  const FADE = PER_CYCLE / 2
+  /** Add one cycle to a loop, overlapping its neighbours so there is no join to hear. */
+  const lay = (loop: Float32Array, { data, start, gain }: (typeof pool)[number], at: number, weight: number) => {
+    for (let i = -FADE / 2; i < PER_CYCLE + FADE / 2; i++) {
+      const edge = Math.min(1, Math.min(i + FADE / 2, PER_CYCLE + FADE / 2 - i) / FADE)
+      loop[(at + i + loop.length) % loop.length] += weight * gain * (0.5 - 0.5 * Math.cos(Math.PI * edge)) * (data[start + i] ?? 0)
     }
   }
+  // The engine repeats itself every cycle and noise doesn't. So for each harmonic, average it over many cycles,
+  // and keep it only as far as the cycles agree with each other.
+  const clean = new Float32Array(PER_CYCLE), total = pool.reduce((sum, p) => sum + p.weight, 0)
+  const single = pool.map((cycle) => { const one = new Float32Array(PER_CYCLE); lay(one, cycle, 0, 1); return one })
+  const effective = total ** 2 / pool.reduce((sum, p) => sum + p.weight ** 2, 0)
+  for (let k = 2; k <= HARMONICS; k++) {
+    const parts = single.map((one) => {
+      let re = 0, im = 0
+      for (let i = 0; i < PER_CYCLE; i++) { const t = (i * k) % PER_CYCLE; re += one[i] * COS[t]; im += one[i] * COS[(t + PER_CYCLE / 4) % PER_CYCLE] }
+      return [re * 2 / PER_CYCLE, im * 2 / PER_CYCLE]
+    })
+    const mean = [0, 1].map((n) => parts.reduce((sum, p, j) => sum + p[n] * pool[j].weight, 0) / total)
+    const spread = parts.reduce((sum, p, j) => sum + ((p[0] - mean[0]) ** 2 + (p[1] - mean[1]) ** 2) * pool[j].weight, 0) / total
+    const keep = Math.max(0, 1 - (1.5 * spread) / (effective - 1) / (mean[0] ** 2 + mean[1] ** 2))
+    for (let i = 0; i < PER_CYCLE; i++) { const t = (i * k) % PER_CYCLE; clean[i] += keep * (mean[0] * COS[t] + mean[1] * COS[(t + PER_CYCLE / 4) % PER_CYCLE]) }
+  }
+
+  // Around it, play the real cycles in a shuffled order, mostly turned down to the clean note, for some natural variety.
+  const length = cycles * PER_CYCLE, loop = new Float32Array(length)
+  let queue: typeof pool = []
+  for (let c = 0; c < cycles; c++) {
+    if (!queue.length) queue = pool.filter((p) => p.data !== turbo2.data).map((p) => ({ p, k: random() })).sort((x, y) => x.k - y.k).map(({ p }) => p)
+    lay(loop, queue.pop()!, c * PER_CYCLE, NOISE)
+  }
+  for (let i = 0; i < length; i++) loop[i] += (1 - NOISE) * clean[i % PER_CYCLE]
+
   // Back from evenly turned to evenly timed, at exactly these revs, averaging so no harsh tones fold in.
   const out = new Float32Array(loopLength({ rpm, cycles })), step = length / out.length
   for (let n = 0; n < out.length; n++) {
@@ -177,7 +197,7 @@ const loops = ENGINE_LOOPS.map(({ rpm, cycles }, index) => {
   const level = 0.16 / rms(out)
   let peak = 0
   for (let n = 0; n < out.length; n++) { out[n] *= level; peak = Math.max(peak, Math.abs(out[n])) }
-  console.log(`${rpm} rpm: ${pool.length} runs, ${(out.length / ENGINE_RATE).toFixed(2)} s, peak ${peak.toFixed(2)}`)
+  console.log(`${rpm} rpm: ${pool.length} cycles, ${(out.length / ENGINE_RATE).toFixed(2)} s, peak ${peak.toFixed(2)}`)
   return out
 })
 

@@ -11,12 +11,14 @@ export interface EngineLoop {
 export const ENGINE_RATE = 32000
 // Every length is different, so the loops never line up into a pattern the ear could catch.
 export const ENGINE_LOOPS: EngineLoop[] = [
-  { rpm: 1150, cycles: 18 },
-  { rpm: 1650, cycles: 22 },
-  { rpm: 2250, cycles: 28 },
-  { rpm: 3000, cycles: 34 },
-  { rpm: 3900, cycles: 42 },
-  { rpm: 5000, cycles: 52 },
+  { rpm: 1150, cycles: 11 },
+  { rpm: 1700, cycles: 16 },
+  { rpm: 2050, cycles: 19 },
+  { rpm: 2450, cycles: 22 },
+  { rpm: 2950, cycles: 27 },
+  { rpm: 3550, cycles: 32 },
+  { rpm: 4250, cycles: 39 },
+  { rpm: 5050, cycles: 46 },
 ]
 
 /** Length in samples. */
