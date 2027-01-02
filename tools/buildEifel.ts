@@ -3,7 +3,7 @@
  *
  *   node tools/buildEifel.ts
  *
- * The layout is the Nürburgring's Grand Prix circuit, © OpenStreetMap contributors, ODbL:
+ * The layout and grandstands are those of the Nürburgring's Grand Prix circuit, © OpenStreetMap contributors, ODbL:
  * https://www.openstreetmap.org/relation/38567
  * The heights are the state's 1 m laser survey, © GeoBasis-DE / LVermGeoRP 2025, dl-de/by-2-0:
  * https://geoshop.rlp.de/opendata-dgm1.html
@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 type Flat = [east: number, north: number]
 const OUT = join(import.meta.dirname, '../src/eifel.ts')
-const CIRCUIT = 38567, START_LINE = 3099078401
+const CIRCUIT = 38567, START_LINE = 3099078401, AREA = '50.3215,6.930,50.3395,6.953'
 /** Survey tiles to read, in whole kilometres. */
 const EAST = [352, 353, 354], NORTH = [5576, 5577, 5578]
 /** Metres between the control points written out, and between the heights of the land. */
@@ -46,7 +46,7 @@ function utm({ lat, lon }: { lat: number; lon: number }): Flat {
   ]
 }
 
-const query = `[out:json];relation(${CIRCUIT});out geom;node(${START_LINE});out;`
+const query = `[out:json];relation(${CIRCUIT});out geom;node(${START_LINE});out;way[building=grandstand](${AREA});out geom;`
 const { elements } = JSON.parse((await get('https://overpass-api.de/api/interpreter', {
   method: 'POST', body: new URLSearchParams({ data: query }), headers: { 'User-Agent': 'track-builder/1.0' },
 })).toString())
@@ -188,6 +188,30 @@ const points = line.map((p) => {
   return [middle[0] - p[0], height[near] - base, p[1] - middle[1]].map((v) => Number(v.toFixed(1)))
 })
 
+/** Grandstands by where they stand along the lap, which side they are on and how close they come. */
+const stands = elements.slice(2).map(({ geometry }: { geometry: { lat: number; lon: number }[] }) => {
+  const n = east.length
+  const spots = walk(geometry.map(utm), 4, utm(geometry[0])).map((p) => {
+    let near = 0
+    east.forEach((e, i) => { if (apart([e, north[i]], p) < apart([east[near], north[near]], p)) near = i })
+    const b = (near + 1) % n
+    const left = (north[b] - north[near]) * (east[near] - p[0]) + (east[b] - east[near]) * (p[1] - north[near]) > 0
+    return { near, left, away: apart([east[near], north[near]], p) }
+  })
+  // Measured from one of its own points, a stand across the start line still has a first and a last.
+  const from = spots[0].near, order = spots.map((s) => ({ ...s, along: ((s.near - from + n * 1.5) % n) - n / 2 })).sort((a, b) => a.along - b.along)
+  // Where the track loops back, some points are nearer to its other side. Keep the stretch that most of them face.
+  const groups = [[order[0]]]
+  for (const s of order.slice(1)) {
+    if (s.along - groups.at(-1)!.at(-1)!.along > 60 / FINE) groups.push([s])
+    else groups.at(-1)!.push(s)
+  }
+  const facing = groups.sort((a, b) => b.length - a.length)[0]
+  const lap = (v: number) => Number(((((from + v) % n) + n) % n / n).toFixed(4))
+  const side = facing.filter((s) => s.left).length * 2 > facing.length ? 1 : -1
+  return [lap(facing[0].along), lap(facing.at(-1)!.along), side, Math.round(Math.min(...facing.map((s) => s.away)))]
+}).sort((a: number[], b: number[]) => a[0] - b[0])
+
 const edge = [EAST, NORTH].map((km, k) => Math.floor(Math.min(middle[k] - km[0] * 1000, (km.at(-1)! + 1) * 1000 - middle[k]) / CELL))
 const rows = Array.from({ length: edge[1] * 2 + 1 }, (_, r) => Array.from({ length: edge[0] * 2 + 1 }, (_, c) =>
   Math.round(survey(middle[0] - (c - edge[0]) * CELL, middle[1] + (r - edge[1]) * CELL, 60) - base)))
@@ -196,7 +220,7 @@ const wrapped = <T>(list: T[], per: number) => Array.from({ length: Math.ceil(li
 writeFileSync(OUT, `// Made by tools/buildEifel.ts; edit that instead.
 // Layout © OpenStreetMap contributors. This data is available under the ODbL: https://opendatacommons.org/licenses/odbl/
 // Heights © GeoBasis-DE / LVermGeoRP 2025, dl-de/by-2-0, www.lvermgeo.rlp.de [data edited]
-import type { Point } from './maps.ts'
+import type { Point, Venue } from './maps.ts'
 
 export const EIFEL_POINTS: Point[] = [
 ${wrapped(points, 6).map((some) => `  ${some.map((p) => `[${p.join(', ')}]`).join(', ')},`).join('\n')}
@@ -205,6 +229,10 @@ ${wrapped(points, 6).map((some) => `  ${some.map((p) => `[${p.join(', ')}]`).joi
 /** Height of the surrounding land every ${CELL} m: each row runs along x, and the middle number is at 0, 0. */
 export const EIFEL_LAND = [
 ${rows.map((row) => `  [${row.join(', ')}],`).join('\n')}
+]
+
+export const EIFEL_STANDS: Venue['stands'] = [
+${stands.map((s: number[]) => `  [${s.join(', ')}],`).join('\n')}
 ]
 `)
 console.log(`${points.length} points, ${Math.round(line.length * SPACING)} m, ${Math.round(Math.max(...height) - Math.min(...height))} m of climb, land ${rows[0].length} by ${rows.length}, base ${base} m`)

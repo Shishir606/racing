@@ -1,7 +1,7 @@
 // Made by tools/buildEifel.ts; edit that instead.
 // Layout © OpenStreetMap contributors. This data is available under the ODbL: https://opendatacommons.org/licenses/odbl/
 // Heights © GeoBasis-DE / LVermGeoRP 2025, dl-de/by-2-0, www.lvermgeo.rlp.de [data edited]
-import type { Point } from './maps.ts'
+import type { Point, Venue } from './maps.ts'
 
 export const EIFEL_POINTS: Point[] = [
   [-239.5, 53.1, 345.7], [-232.3, 53, 338.8], [-225, 52.9, 331.9], [-217.8, 52.8, 325], [-210.6, 52.6, 318], [-203.4, 52.5, 311.1],
@@ -122,4 +122,19 @@ export const EIFEL_LAND = [
   [30, 18, 16, 18, 21, 26, 33, 35, 11, 9, 24, 29, 13, 17, 31, 20, 29, 21, 6, -1, 4, 3, -3, -12, -17, -25, -24, -12, 17],
   [26, 23, 22, 25, 28, 32, 37, 31, 2, 11, 22, 23, 3, 6, 25, 6, 12, -2, -13, -18, -13, -9, -6, -9, -17, -11, 1, 18, 19],
   [22, 27, 30, 33, 37, 40, 43, 31, 3, -15, 3, 9, -5, -2, 19, 6, -6, -20, -26, -37, -35, -25, -10, -8, -7, 2, 20, 23, 15],
+]
+
+export const EIFEL_STANDS: Venue['stands'] = [
+  [0.0507, 0.0746, 1, 26],
+  [0.219, 0.2264, 1, 21],
+  [0.2482, 0.2693, 1, 25],
+  [0.2693, 0.3532, 1, 32],
+  [0.3583, 0.3977, 1, 25],
+  [0.4005, 0.4258, 1, 32],
+  [0.4305, 0.4614, 1, 66],
+  [0.4645, 0.4859, 1, 47],
+  [0.5004, 0.5304, 1, 49],
+  [0.5324, 0.5515, 1, 47],
+  [0.5562, 0.5874, 1, 27],
+  [0.9512, 0.0402, 1, 23],
 ]

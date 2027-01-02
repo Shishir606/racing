@@ -1,10 +1,20 @@
 import { MathUtils } from 'three'
 import type { MapId } from '../shared/protocol.ts'
-import { EIFEL_LAND, EIFEL_POINTS } from './eifel.ts'
+import { EIFEL_LAND, EIFEL_POINTS, EIFEL_STANDS } from './eifel.ts'
 import type { Surface } from './surfaces.ts'
 
 /** Centre line control point: x, height, z. The first is the start line; leave 60 m of straight before it. */
 export type Point = [number, number, number]
+
+/** What turns a track into a Grand Prix venue: run-off areas, pits and spectators. */
+export interface Venue {
+  /** Grandstands: where on the lap each starts and ends (0 to 1), its side (1 is left), and metres from the middle of the road. */
+  stands: [from: number, to: number, side: 1 | -1, distance: number][]
+  /** Where the pit building starts and ends, in metres from the start line. It stands on the right. */
+  pits: [from: number, to: number]
+  /** Where a footbridge crosses, in metres from the start line. */
+  bridge: number
+}
 
 export interface Theme {
   /** Direction towards the sun or moon; normalised when used. */
@@ -37,6 +47,7 @@ export interface Theme {
   clouds: { cover: number; lit: string; shade: string }
   scenery: 'groves' | 'woods' | 'desert' | 'pines' | 'city'
   snowfall?: boolean
+  venue?: Venue
 }
 
 export interface GameMap { name: string; blurb: string; points: Point[]; theme: Theme }
@@ -186,6 +197,7 @@ export const MAPS: Record<MapId, GameMap> = {
       clouds: { cover: 0.66, lit: '#fbfcfd', shade: '#8795a3' },
       surface: 'grass', exposure: 0.98,
       scenery: 'woods',
+      venue: { stands: EIFEL_STANDS, pits: [-215, 190], bridge: -193 },
     },
   },
 }

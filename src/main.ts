@@ -15,7 +15,7 @@ import { RaceHud } from './raceHud.ts'
 import { CAR_HALF_WIDTH, STEP, TOP_SPEED, handbrake, spawn, stepCar, type CarBody, type Controls } from './physics.ts'
 import { Sound } from './sound.ts'
 import { TouchControls } from './touch.ts'
-import { BARRIER, EDGE, loadTrack, locate, placeOnTrack, sampleAt, trackLength, sampleCount, wrapAngle } from './track.ts'
+import { EDGE, loadTrack, locate, placeOnTrack, sampleAt, sampleCount, trackLength, wrapAngle, type TrackHit } from './track.ts'
 import { buildWorld } from './world.ts'
 
 // ---------- Renderer ----------
@@ -52,7 +52,7 @@ let world: ReturnType<typeof buildWorld>
 function loadMap(id: MapId) {
   const { points, theme } = MAPS[id]
   mapId = id
-  loadTrack(points)
+  loadTrack(points, theme.venue)
   world?.dispose()
   world = buildWorld(renderer, scene, theme)
   renderer.toneMappingExposure = theme.exposure
@@ -400,12 +400,12 @@ const coast = (body: CarBody): Controls => ({
   brake: body.vx * Math.sin(body.heading) + body.vz * Math.cos(body.heading) > 0.5 ? 0.3 : 0,
 })
 
-const againstBarrier = (lateral: number) => Math.abs(lateral) > BARRIER - CAR_HALF_WIDTH - 0.05
+const againstBarrier = ({ lateral, wall }: TrackHit) => Math.abs(lateral) > wall - CAR_HALF_WIDTH - 0.05
 /** Nothing but a barrier changes the car's velocity this much in one physics step, in m/s. */
 const HIT = 1.5
 function hearCrash({ previous: a, body: b }: Local) {
   const impact = Math.hypot(b.vx - a.vx, b.vz - a.vz)
-  if (impact > HIT && againstBarrier(locate(b.x, b.z).lateral)) sound.live?.crash(impact)
+  if (impact > HIT && againstBarrier(locate(b.x, b.z))) sound.live?.crash(impact)
 }
 
 const wheelPoint = new THREE.Vector3()
@@ -445,14 +445,14 @@ function frame(now: number) {
     shown.heading = a.heading + wrapAngle(b.heading - a.heading) * f
 
     const { model } = me
-    const { lateral } = placeOnTrack(shown.x, shown.z, shown.heading, model.root.position, model.root.quaternion)
+    const hit = placeOnTrack(shown.x, shown.z, shown.heading, model.root.position, model.root.quaternion)
     const forward = shown.vx * Math.sin(shown.heading) + shown.vz * Math.cos(shown.heading)
     model.animate(dt, forward, shown.steer, shown.slide, dt ? (forward - me.lastForward) / dt : 0)
     me.lastForward = forward
     rearWheels(me.info.id, model, shown.slide > 0.45 && Math.abs(forward) > 8)
     sound.live?.update(dt, {
       speed: Math.abs(forward), throttle: finished() ? 0 : input.throttle * (1 - 0.8 * handbrake(input, forward)), slide: shown.slide,
-      offRoad: Math.abs(lateral) > EDGE + 0.6, scraping: againstBarrier(lateral),
+      offRoad: Math.abs(hit.lateral) > EDGE + 0.6, scraping: againstBarrier(hit),
     })
     minimap.move(me.info.id, me.info.slot, shown.x, shown.z, true)
     look.allow(canLook(now))
@@ -505,6 +505,9 @@ function frame(now: number) {
   camera.fov = Math.max(fov, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(across / 2) / camera.aspect)))
   camera.updateProjectionMatrix()
   effects.update(dt, renderer.domElement.height, camera.fov)
+  // Five red lights come on one by one, then all go out at "GO".
+  const toGo = goAt - now
+  world.startLights?.(inRace() && toGo > 0 ? Math.min(5, Math.max(0, Math.ceil((3600 - toGo) / 600))) : 0)
   world.follow(focus, camera.position, me?.model.root)
   draw(dt)
 }

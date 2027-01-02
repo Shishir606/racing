@@ -1,12 +1,14 @@
 import * as THREE from 'three'
 import { HANDHELD } from './device.ts'
+import { buildCircuit } from './circuit.ts'
 import type { Theme } from './maps.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildScenery, buildSnowfall, canvasTexture, type GroundColor, type Terrain } from './scenery.ts'
 import { detail, noiseTexture } from './surfaces.ts'
 import {
-  BARRIER, EDGE, ROAD_HALF, SHOULDER, SHOULDER_DROP, sampleAt, sampleCount, samples, trackLength,
+  BARRIER, EDGE, ROAD_HALF, SHOULDER, SHOULDER_DROP, sampleAt, sampleCount, samples, trackLength, type Sample,
 } from './track.ts'
+import { isGravel } from './venue.ts'
 
 /** Metres between points of the land, and the size of the pieces it is drawn in. */
 const CELL = 5, PIECE = 44
@@ -18,13 +20,13 @@ function terrainFor(theme: Theme): Terrain {
   const reach = sampleCount > 720 ? 100 : Infinity
   const areas = Map.groupBy(samples.filter((_, i) => i % 2 === 0), (s) => Math.floor(s.x / reach) * 1000 + Math.floor(s.z / reach))
   return (x, z) => {
-    let nearest = Infinity, near = 0, sum = 0, weights = 0
+    let nearest = Infinity, near = samples[0], sum = 0, weights = 0
     const column = Math.floor(x / reach), row = Math.floor(z / reach)
     for (let c = column - 1; c <= column + 1; c++) for (let r = row - 1; r <= row + 1; r++) {
       for (const s of areas.get(c * 1000 + r) ?? []) {
         const d2 = (s.x - x) ** 2 + (s.z - z) ** 2
         if (d2 >= reach ** 2) continue
-        if (d2 < nearest) { nearest = d2; near = s.y }
+        if (d2 < nearest) { nearest = d2; near = s }
         const w = ((1 - d2 / reach ** 2) / (d2 + 60)) ** 2
         sum += s.y * w; weights += w
       }
@@ -34,9 +36,11 @@ function terrainFor(theme: Theme): Terrain {
       for (let i = 0; i < sampleCount; i += 12) nearest = Math.min(nearest, (samples[i].x - x) ** 2 + (samples[i].z - z) ** 2)
       return { height: theme.land(x, z), distance: Math.max(reach, Math.sqrt(nearest)) }
     }
-    const d = Math.sqrt(nearest)
-    const road = THREE.MathUtils.lerp(near, sum / weights, smooth(d, 16, 34)) - SHOULDER_DROP
-    return { height: THREE.MathUtils.lerp(road, theme.land(x, z), smooth(d, 22, 95)), distance: d }
+    const away = Math.sqrt(nearest), side = (x - near.x) * near.tz - (z - near.z) * near.tx > 0 ? 0 : 1
+    // The level ground beside a venue counts as if it weren't there.
+    const d = away < BARRIER ? away : Math.max(BARRIER, away - near.level[side])
+    const road = THREE.MathUtils.lerp(near.y, sum / weights, smooth(d, 16, 34)) - SHOULDER_DROP
+    return { height: THREE.MathUtils.lerp(road, theme.land(x, z), smooth(d, 22, 95)), distance: d, covered: away < Math.max(near.walls[side], side ? near.lane : 0) }
   }
 }
 
@@ -48,7 +52,7 @@ function groundColor(theme: Theme): GroundColor {
   }
 }
 
-interface Rail { lateral: number; rise: number }
+interface Rail { lateral: number | ((s: Sample) => number); rise: number }
 interface RibbonOptions { tile?: number; colored?: GroundColor; include?: (i: number) => boolean }
 
 /** A strip following the track between two offsets; `left` must be the larger lateral for it to face up. */
@@ -58,7 +62,8 @@ function ribbon(left: Rail, right: Rail, { tile = 14, colored, include }: Ribbon
   for (let i = 0; i <= sampleCount; i++) {
     const s = sampleAt(i)
     for (const [k, rail] of [left, right].entries()) {
-      const x = s.x + s.tz * rail.lateral, z = s.z - s.tx * rail.lateral
+      const lateral = typeof rail.lateral === 'number' ? rail.lateral : rail.lateral(s)
+      const x = s.x + s.tz * lateral, z = s.z - s.tx * lateral
       position.push(x, s.y + rail.rise, z)
       uv.push(k, (i / sampleCount) * repeats)
       if (colored) color.push(...colored(x, z).toArray())
@@ -145,7 +150,11 @@ function buildTerrain(theme: Theme, terrain: Terrain, ground: GroundColor) {
     PIECE * Math.ceil((2 * Math.max(550, 300 + Math.max(...samples.map((s) => Math.abs(s[k]))))) / CELL / PIECE))
   const g = new THREE.PlaneGeometry(across * CELL, along * CELL, across, along).rotateX(-Math.PI / 2)
   const p = g.attributes.position
-  for (let i = 0; i < p.count; i++) p.setY(i, terrain(p.getX(i), p.getZ(i)).height - 0.03)
+  for (let i = 0; i < p.count; i++) {
+    const { height, covered } = terrain(p.getX(i), p.getZ(i))
+    // Kept well below gravel and tarmac, which are laid on top.
+    p.setY(i, height - (theme.venue && covered ? 0.35 : 0.03))
+  }
   g.computeVertexNormals()
   const colors = new Float32Array(p.count * 3)
   for (let i = 0; i < p.count; i++) ground(p.getX(i), p.getZ(i)).toArray(colors, i * 3)
@@ -170,9 +179,9 @@ function buildTerrain(theme: Theme, terrain: Terrain, ground: GroundColor) {
   return pieces
 }
 
-/** Cross-section of a steel crash barrier: a W-shaped beam facing the road. */
-const BEAM: Rail[] = [[0.06, 0.4], [0, 0.45], [0, 0.52], [0.07, 0.59], [0.07, 0.65], [0, 0.72], [0, 0.79], [0.06, 0.84], [0.12, 0.85]]
-  .map(([out, rise]) => ({ lateral: BARRIER + out, rise }))
+/** Cross-section of a steel crash barrier: a W-shaped beam facing the road. Measured from where the barriers stand. */
+const BEAM = [[0.06, 0.4], [0, 0.45], [0, 0.52], [0.07, 0.59], [0.07, 0.65], [0, 0.72], [0, 0.79], [0.06, 0.84], [0.12, 0.85]]
+  .map(([out, rise]) => ({ out, rise }))
 
 function buildRoad(scene: THREE.Object3D, theme: Theme, anisotropy: number, grass: THREE.Material, colored: GroundColor) {
   const asphalt = canvasTexture(1024, 1024, anisotropy, (c) => {
@@ -182,7 +191,7 @@ function buildRoad(scene: THREE.Object3D, theme: Theme, anisotropy: number, gras
     c.fillRect(22, 0, 14, 1024)
     c.fillRect(1024 - 36, 0, 14, 1024)
     c.fillStyle = '#c9c9c2'
-    c.fillRect(507, 256, 10, 400)
+    if (!theme.venue) c.fillRect(507, 256, 10, 400)
   })
   const kerb = canvasTexture(64, 256, anisotropy, (c) => {
     c.fillStyle = '#f5f3ee'; c.fillRect(0, 0, 64, 256)
@@ -208,16 +217,20 @@ function buildRoad(scene: THREE.Object3D, theme: Theme, anisotropy: number, gras
   const accent = new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: theme.accentGlow, roughness: 0.4, side: THREE.DoubleSide })
   for (const side of [1, -1]) {
     const strip = (inner: Rail, outer: Rail, o?: RibbonOptions) => {
-      const a = { ...inner, lateral: inner.lateral * side }, b = { ...outer, lateral: outer.lateral * side }
+      const mirror = ({ lateral, rise }: Rail): Rail => ({ rise, lateral: typeof lateral === 'number' ? lateral * side : (s) => lateral(s) * side })
+      const a = mirror(inner), b = mirror(outer)
       return side > 0 ? ribbon(b, a, o) : ribbon(a, b, o)
     }
+    const k = side > 0 ? 0 : 1, wall = (out: number) => (s: Sample) => s.walls[k] + out
+    // Set-back barriers and the pit wall are built with the rest of the venue.
+    const railed = (i: number) => !isGravel(sampleAt(i), side as 1 | -1) && !(k && sampleAt(i).lane > BARRIER + 8)
     const inner = { lateral: ROAD_HALF, rise: 0 }, outer = { lateral: EDGE, rise: 0 }
     add(strip(inner, outer, { tile: 4, include: (i) => cornering[i] }), kerbMaterial)
     add(strip(inner, outer, { include: (i) => !cornering[i] }), concrete)
     add(strip(outer, { lateral: SHOULDER, rise: -SHOULDER_DROP }, { colored }), grass)
-    add(strip({ lateral: SHOULDER, rise: -SHOULDER_DROP }, { lateral: BARRIER + 1.5, rise: -SHOULDER_DROP - 0.01 }, { colored }), grass)
-    add(mergeGeometries(BEAM.slice(1).map((edge, i) => strip(BEAM[i], edge))), rail, true)
-    if (theme.accentGlow) add(strip({ lateral: BARRIER + 0.02, rise: 0.88 }, { lateral: BARRIER + 0.1, rise: 0.88 }), accent)
+    add(strip({ lateral: SHOULDER, rise: -SHOULDER_DROP }, { lateral: wall(1.5), rise: -SHOULDER_DROP - 0.01 }, { colored }), grass)
+    add(mergeGeometries(BEAM.slice(1).map((edge, i) => strip({ lateral: wall(BEAM[i].out), rise: BEAM[i].rise }, { lateral: wall(edge.out), rise: edge.rise }, { include: railed }))), rail, true)
+    if (theme.accentGlow) add(strip({ lateral: wall(0.02), rise: 0.88 }, { lateral: wall(0.1), rise: 0.88 }), accent)
   }
 
   const every = 6
@@ -228,13 +241,13 @@ function buildRoad(scene: THREE.Object3D, theme: Theme, anisotropy: number, gras
   for (let i = 0; i < sampleCount / every; i++) {
     const s = sampleAt(i * every)
     for (const side of [1, -1]) {
-      const l = side * (BARRIER + 0.16)
+      const l = side * (s.walls[side > 0 ? 0 : 1] + 0.16)
       posts.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), m.makeTranslation(s.x + s.tz * l, s.y + 0.2, s.z - s.tx * l))
     }
   }
   posts.castShadow = true
   scene.add(posts)
-  buildChevrons(scene, anisotropy)
+  if (!theme.venue) buildChevrons(scene, anisotropy)
 }
 
 /** Warning boards behind the barrier on the outside of sharper corners, pointing the way round. */
@@ -283,6 +296,8 @@ function buildStart(scene: THREE.Object3D, theme: Theme, anisotropy: number) {
   line.position.y = 0.02
   line.receiveShadow = true
   group.add(line)
+  scene.add(group)
+  if (theme.venue) return // it has its own gantry
 
   const white = new THREE.MeshStandardMaterial({ color: '#f3f5f6', roughness: 0.35 })
   const accent = new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: theme.accentGlow, roughness: 0.4 })
@@ -297,7 +312,6 @@ function buildStart(scene: THREE.Object3D, theme: Theme, anisotropy: number) {
   box(width + 0.7, 0.35, 0.9, 0, 8.1, accent)
   const banner = new THREE.MeshStandardMaterial({ map: checks(52, 3), roughness: 0.6 })
   box(width - 0.7, 1.5, 0.3, 0, 7.1, [white, white, white, white, banner, banner])
-  scene.add(group)
 }
 
 /** Free everything a finished-with map put on the graphics card. */
@@ -361,6 +375,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
   }
   buildRoad(world, theme, anisotropy, grass, ground)
   buildStart(world, theme, anisotropy)
+  const startLights = theme.venue && buildCircuit(world, theme, anisotropy)
   const lamps = buildScenery(world, theme, terrain, ground, anisotropy)
   const snow = theme.snowfall ? buildSnowfall(world) : undefined
   scene.add(world)
@@ -419,5 +434,5 @@ export function buildWorld(renderer: THREE.WebGLRenderer, scene: THREE.Scene, th
     release(world)
     surroundings.dispose()
   }
-  return { follow, dispose, terrain }
+  return { follow, dispose, terrain, startLights }
 }

@@ -1,4 +1,4 @@
-import { BARRIER, EDGE, gridSpot, locate, wrapAngle } from './track.ts'
+import { EDGE, gridSpot, locate, wrapAngle } from './track.ts'
 
 export interface Controls { throttle: number; brake: number; steer: number; drift: boolean }
 
@@ -85,13 +85,15 @@ export function stepCar(car: CarBody, input: Controls) {
 
 function collideWithBarrier(car: CarBody) {
   const hit = locate(car.x, car.z)
-  const limit = BARRIER - CAR_HALF_WIDTH
+  const limit = hit.wall - CAR_HALF_WIDTH
   const over = Math.abs(hit.lateral) - limit
   if (over <= 0) return
   const sign = Math.sign(hit.lateral)
-  const nx = hit.tz * sign, nz = -hit.tx * sign // points outward, into the barrier
-  car.x -= nx * over
-  car.z -= nz * over
+  car.x -= hit.tz * sign * over
+  car.z += hit.tx * sign * over
+  // Points outward, into the barrier, which may run at an angle to the road.
+  const tilt = Math.hypot(1, hit.flare)
+  const nx = (hit.tz * sign - hit.tx * hit.flare) / tilt, nz = (-hit.tx * sign - hit.tz * hit.flare) / tilt
   const into = car.vx * nx + car.vz * nz
   if (into <= 0) return
   car.vx -= nx * into * 1.25

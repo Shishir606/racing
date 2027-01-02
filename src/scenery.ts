@@ -6,8 +6,10 @@ import { boulder, broadleaf, cactus, conifer, firTexture, freeOnceLoaded, grassT
 import { seeded } from './random.ts'
 import { detail, plantMaterial } from './surfaces.ts'
 import { BARRIER, EDGE, sampleAt, sampleCount, samples, trackLength, vergeDrop } from './track.ts'
+import { isBare } from './venue.ts'
 
-export type Terrain = (x: number, z: number) => { height: number; distance: number }
+/** `distance` is from the middle of the road, less any extra room a venue has beside it. `covered` land lies under something else. */
+export type Terrain = (x: number, z: number) => { height: number; distance: number; covered?: boolean }
 export type GroundColor = (x: number, z: number) => THREE.Color
 interface Spot { x: number; y: number; z: number; size: number; turn: number }
 
@@ -96,7 +98,7 @@ function verges(scene: THREE.Object3D, terrain: Terrain, rand: () => number, gro
     const l = side * (EDGE + 0.55 + rand() ** 1.5 * 19)
     const x = s.x + s.tz * l + s.tx * along, z = s.z - s.tx * l + s.tz * along
     const land = terrain(x, z)
-    if (land.distance < EDGE + 0.4) continue
+    if (land.distance < EDGE + 0.4 || isBare(s, l)) continue
     const verge = land.distance < BARRIER + 1
     const y = verge ? s.y + s.slope * along - vergeDrop(l) : land.height
     // Trimmed short inside the barrier, left to grow outside it.

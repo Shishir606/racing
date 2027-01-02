@@ -114,11 +114,17 @@ test('changes map between races only, and only to a real one', () => {
 
 for (const [id, map] of Object.entries(MAPS)) {
   test(`${map.name} (${id}) is a sound, drivable track`, () => {
-    loadTrack(map.points)
+    loadTrack(map.points, map.theme.venue)
     const rules = RULES[id as MapId]
     const gap = Math.ceil((90 / trackLength) * sampleCount)
     samples.forEach((s, i) => {
-      assert.ok(1 / Math.abs(s.curvature) > BARRIER + 2, `barriers would fold over at ${s.x}, ${s.z}`)
+      const inside = s.walls[s.curvature > 0 ? 0 : 1]
+      assert.ok(1 / Math.abs(s.curvature) > inside + 2, `barriers would fold over at ${s.x}, ${s.z}`)
+      const next = sampleAt(i + 1)
+      for (const k of [0, 1] as const) {
+        assert.ok(s.walls[k] >= BARRIER - 1e-6, 'barriers never come closer than usual')
+        assert.ok(Math.abs(next.walls[k] - s.walls[k]) < 0.45 * (trackLength / sampleCount), `the barrier juts out at ${s.x}, ${s.z}`)
+      }
       for (let j = i + gap; j < Math.min(sampleCount, i + sampleCount - gap); j++) {
         assert.ok(Math.hypot(s.x - samples[j].x, s.z - samples[j].z) > BARRIER * 3.5, `track too close to itself at ${s.x}, ${s.z}`)
       }
@@ -207,4 +213,21 @@ test('a longer map gets fewer laps, a faster-lap limit to match and more time', 
   assert.equal(r.finish('k0', r.startAt, 150_000, 70_000, GO + 150_000), false, 'faster than the car can go')
   assert.ok(r.finish('k0', r.startAt, 220_000, 105_000, GO + 220_000))
   assert.equal(r.deadline(GO + 220_000), GO + 220_000 + RULES.eifel.finishWindowMs)
+})
+
+test('keeps cars inside the barriers, wherever those are set back', () => {
+  for (const { points, theme } of Object.values(MAPS)) {
+    loadTrack(points, theme.venue)
+    for (let i = 0; i < sampleCount; i += 15) {
+      for (const turn of [-1.2, -0.5, 0.5, 1.2]) {
+        const s = sampleAt(i), heading = Math.atan2(s.tx, s.tz) + turn, speed = TOP_SPEED * 0.8
+        const car = { x: s.x, z: s.z, heading, vx: Math.sin(heading) * speed, vz: Math.cos(heading) * speed, steer: 0, slide: 0 }
+        for (let time = 0; time < 2; time += STEP) {
+          stepCar(car, { throttle: 1, brake: 0, steer: 0, drift: false })
+          const { lateral, wall } = locate(car.x, car.z)
+          assert.ok(Math.abs(lateral) < wall - 0.8, `went through the barrier near ${s.x}, ${s.z}`)
+        }
+      }
+    }
+  }
 })

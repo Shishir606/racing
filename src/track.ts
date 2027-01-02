@@ -1,11 +1,13 @@
 import { CatmullRomCurve3, Quaternion, Vector3 } from 'three'
-import { MAPS, type Point } from './maps.ts'
+import { MAPS, type Point, type Venue } from './maps.ts'
+import { layOut, type Seating, type Sides } from './venue.ts'
 
 export const ROAD_HALF = 7
 export const KERB = 1
 export const EDGE = ROAD_HALF + KERB
 export const SHOULDER = 10
 export const SHOULDER_DROP = 0.25
+/** From the middle of the road to the barriers, except where a venue sets them further back. */
 export const BARRIER = 12.5
 
 export interface Sample {
@@ -14,6 +16,12 @@ export interface Sample {
   tx: number; tz: number
   slope: number
   curvature: number
+  /** From the middle of the road to the barrier on each side. */
+  walls: Sides
+  /** How much further than usual the ground beside the road stays level. */
+  level: Sides
+  /** How far out the tarmac of the pits on the right reaches, if they are here. */
+  lane: number
 }
 
 export interface TrackHit {
@@ -23,6 +31,8 @@ export interface TrackHit {
   lateral: number
   distance: number
   y: number; slope: number; tx: number; tz: number
+  /** From the centre line to the barrier on this side, and how fast that grows along the road. */
+  wall: number; flare: number
 }
 
 /** The track being driven. Replaced by `loadTrack`, so read these fresh rather than keeping copies. */
@@ -30,6 +40,7 @@ export let trackLength = 0
 /** How many samples make a lap. Long tracks get more, so that they stay about 2 m apart. */
 export let sampleCount = 0
 export let samples: Sample[] = []
+export let seating: Seating[] = []
 
 function centreLine(points: Point[]) {
   const curve = new CatmullRomCurve3(points.map((p) => new Vector3(...p)), true, 'centripetal')
@@ -38,7 +49,7 @@ function centreLine(points: Point[]) {
   return curve
 }
 
-export function loadTrack(points: Point[]) {
+export function loadTrack(points: Point[], venue?: Venue) {
   const curve = centreLine(points)
   trackLength = curve.getLength()
   sampleCount = trackLength < 2200 ? 720 : Math.round(trackLength / 2.1 / 12) * 12
@@ -53,8 +64,10 @@ export function loadTrack(points: Point[]) {
       tx: (b.x - a.x) / flat, tz: (b.z - a.z) / flat,
       slope: (b.y - a.y) / flat,
       curvature: wrapAngle(h1 - h0) / (flat / 2),
+      walls: [BARRIER, BARRIER], level: [0, 0], lane: 0,
     }
   })
+  seating = venue ? layOut(samples, trackLength, venue) : []
 }
 loadTrack(MAPS.hills.points)
 
@@ -94,10 +107,11 @@ export function locate(x: number, z: number): TrackHit {
   const len = Math.hypot(tx, tz)
   tx /= len; tz /= len
   const dx = x - mix(a.x, b.x), dz = z - mix(a.z, b.z)
-  const distance = Math.hypot(dx, dz)
+  const distance = Math.hypot(dx, dz), lateral = dx * tz - dz * tx, side = lateral > 0 ? 0 : 1
   return {
     progress: ((i + f + sampleCount) % sampleCount) / sampleCount,
-    lateral: dx * tz - dz * tx, distance,
+    lateral, distance,
+    wall: mix(a.walls[side], b.walls[side]), flare: (b.walls[side] - a.walls[side]) / Math.hypot(ex, ez),
     y: mix(a.y, b.y), slope: mix(a.slope, b.slope), tx, tz,
   }
 }

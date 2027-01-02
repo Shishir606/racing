@@ -35,8 +35,8 @@ and describe its track and look in `src/maps.ts`.
 
 ## The Eifel circuit
 
-The map follows the layout of the Nürburgring's Grand Prix circuit, with its real hills. Its barriers and scenery are the game's own,
-and the tightest bend is eased open to fit them. `src/eifel.ts` is made by running `node tools/buildEifel.ts`, from:
+The map follows the layout of the Nürburgring's Grand Prix circuit, with its real hills. Its grandstands stand
+where the real ones do. The pits, barriers, run-off areas and sponsors are the game's own, and the tightest bend is eased open to fit them. `src/eifel.ts` is made by running `node tools/buildEifel.ts`, from:
 
 - the layout, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). `src/eifel.ts` is available under the same licence, the [ODbL](https://opendatacommons.org/licenses/odbl/)
 - the heights, © GeoBasis-DE / LVermGeoRP 2025, [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0), www.lvermgeo.rlp.de [data edited]
