@@ -4,7 +4,7 @@ export const CODE_LENGTH = 4
 /** No vowels or look-alikes, so codes are easy to read out and never spell words. */
 export const CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 
-export const MAP_IDS = ['hills', 'canyon', 'peak', 'city'] as const
+export const MAP_IDS = ['hills', 'canyon', 'peak', 'city', 'eifel'] as const
 export type MapId = (typeof MAP_IDS)[number]
 
 /** One car snapshot: [senderTimeMs, x, z, heading, vx, vz, steer, drifting, raceDistanceInLaps] */

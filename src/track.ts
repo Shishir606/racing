@@ -1,7 +1,6 @@
 import { CatmullRomCurve3, Quaternion, Vector3 } from 'three'
 import { MAPS, type Point } from './maps.ts'
 
-export const SAMPLES = 720
 export const ROAD_HALF = 7
 export const KERB = 1
 export const EDGE = ROAD_HALF + KERB
@@ -28,11 +27,13 @@ export interface TrackHit {
 
 /** The track being driven. Replaced by `loadTrack`, so read these fresh rather than keeping copies. */
 export let trackLength = 0
+/** How many samples make a lap. Long tracks get more, so that they stay about 2 m apart. */
+export let sampleCount = 0
 export let samples: Sample[] = []
 
 function centreLine(points: Point[]) {
   const curve = new CatmullRomCurve3(points.map((p) => new Vector3(...p)), true, 'centripetal')
-  curve.arcLengthDivisions = 4000
+  curve.arcLengthDivisions = Math.max(4000, points.length * 24)
   curve.updateArcLengths()
   return curve
 }
@@ -40,8 +41,9 @@ function centreLine(points: Point[]) {
 export function loadTrack(points: Point[]) {
   const curve = centreLine(points)
   trackLength = curve.getLength()
-  const raw = curve.getSpacedPoints(SAMPLES).slice(0, SAMPLES)
-  const at = (i: number) => raw[(i + SAMPLES) % SAMPLES]
+  sampleCount = trackLength < 2200 ? 720 : Math.round(trackLength / 2.1 / 12) * 12
+  const raw = curve.getSpacedPoints(sampleCount).slice(0, sampleCount)
+  const at = (i: number) => raw[(i + sampleCount) % sampleCount]
   samples = raw.map((p, i) => {
     const a = at(i - 1), b = at(i + 1)
     const flat = Math.hypot(b.x - a.x, b.z - a.z)
@@ -58,15 +60,17 @@ loadTrack(MAPS.hills.points)
 
 /** SVG path and view box for a track seen from above, mirrored so it matches the view while driving. */
 export function outline(points: Point[], pad: number) {
-  const line = centreLine(points).getSpacedPoints(180).map((p) => [-p.x, -p.z])
+  const line = centreLine(points).getSpacedPoints(Math.max(180, points.length * 2)).map((p) => [-p.x, -p.z])
   const xs = line.map((p) => p[0]), ys = line.map((p) => p[1])
   const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad
+  const width = Math.max(...xs) + pad - x, height = Math.max(...ys) + pad - y
   return {
+    width, height,
     path: 'M' + line.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L') + 'Z',
-    viewBox: `${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}`,
+    viewBox: `${x} ${y} ${width} ${height}`,
   }
 }
-export const sampleAt = (i: number) => samples[((i % SAMPLES) + SAMPLES) % SAMPLES]
+export const sampleAt = (i: number) => samples[((i % sampleCount) + sampleCount) % sampleCount]
 
 export function wrapAngle(a: number) {
   return Math.atan2(Math.sin(a), Math.cos(a))
@@ -75,7 +79,7 @@ export function wrapAngle(a: number) {
 /** Closest point on the centre line, interpolated between samples so nothing steps. */
 export function locate(x: number, z: number): TrackHit {
   let best = 0, bestD = Infinity
-  for (let i = 0; i < SAMPLES; i++) {
+  for (let i = 0; i < sampleCount; i++) {
     const s = samples[i], d = (s.x - x) ** 2 + (s.z - z) ** 2
     if (d < bestD) { bestD = d; best = i }
   }
@@ -92,7 +96,7 @@ export function locate(x: number, z: number): TrackHit {
   const dx = x - mix(a.x, b.x), dz = z - mix(a.z, b.z)
   const distance = Math.hypot(dx, dz)
   return {
-    progress: ((i + f + SAMPLES) % SAMPLES) / SAMPLES,
+    progress: ((i + f + sampleCount) % sampleCount) / sampleCount,
     lateral: dx * tz - dz * tx, distance,
     y: mix(a.y, b.y), slope: mix(a.slope, b.slope), tx, tz,
   }
@@ -118,7 +122,7 @@ export function placeOnTrack(x: number, z: number, heading: number, position: Ve
 
 /** Two-wide staggered starting grid behind the line. */
 export function gridSpot(slot: number) {
-  const s = sampleAt(-Math.round(((10 + slot * 6) / trackLength) * SAMPLES))
+  const s = sampleAt(-Math.round(((10 + slot * 6) / trackLength) * sampleCount))
   const side = slot % 2 ? -3 : 3
   return { x: s.x + s.tz * side, z: s.z - s.tx * side, heading: Math.atan2(s.tx, s.tz) }
 }

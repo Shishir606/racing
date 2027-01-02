@@ -5,7 +5,8 @@ A 3D browser racing game for up to 8 friends, using room codes.
 **Play it at [multiplayer-racing.onrender.com](https://multiplayer-racing.onrender.com).**
 The first visit after a quiet spell can take up to a minute while the free server wakes up.
 
-The host picks from four maps: Green Hills, Red Canyon, Frost Peak and Neon City.
+The host picks from five maps: Green Hills, Red Canyon, Frost Peak, Neon City and Eifel Grand Prix,
+a real 5.1 km circuit raced over two laps instead of three.
 
 ```bash
 npm install
@@ -28,8 +29,19 @@ npm start
 
 ## Add a map
 
-Add an id to `MAP_IDS` in `shared/protocol.ts` and describe its track and look in `src/maps.ts`.
+Add an id to `MAP_IDS` in `shared/protocol.ts`, its laps and time limits to `RULES` in `server/race.ts`,
+and describe its track and look in `src/maps.ts`.
 `npm test` checks that the track is wide enough, doesn't touch itself and can be driven.
+
+## The Eifel circuit
+
+The map follows the layout of the Nürburgring's Grand Prix circuit, with its real hills. Its barriers and scenery are the game's own,
+and the tightest bend is eased open to fit them. `src/eifel.ts` is made by running `node tools/buildEifel.ts`, from:
+
+- the layout, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). `src/eifel.ts` is available under the same licence, the [ODbL](https://opendatacommons.org/licenses/odbl/)
+- the heights, © GeoBasis-DE / LVermGeoRP 2025, [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0), www.lvermgeo.rlp.de [data edited]
+
+Please keep these credits and the ones in the menu. The game is not affiliated with or endorsed by the circuit's owner.
 
 ## The car
 

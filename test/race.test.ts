@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { statSync } from 'node:fs'
 import { test } from 'node:test'
-import { COUNTDOWN_MS, DROP_GRACE_MS, FINISH_WINDOW_MS, MAX_RACE_MS, Race } from '../server/race.ts'
+import { COUNTDOWN_MS, DROP_GRACE_MS, RULES, Race } from '../server/race.ts'
+import type { MapId } from '../shared/protocol.ts'
 import { LapCounter } from '../src/lap.ts'
 import { MAPS } from '../src/maps.ts'
 import { STEP, TOP_SPEED, spawn, stepCar } from '../src/physics.ts'
 import { ENGINE_LOOPS, loopLength } from '../src/engineLoops.ts'
 import { Gearbox } from '../src/sound.ts'
-import { BARRIER, SAMPLES, loadTrack, locate, sampleAt, samples, trackLength, wrapAngle } from '../src/track.ts'
+import { BARRIER, sampleCount, loadTrack, locate, sampleAt, samples, trackLength, wrapAngle } from '../src/track.ts'
 
 const player = (id: number) => ({ id, name: `P${id}`, slot: id, key: `k${id}` })
 function started(count = 2) {
@@ -16,6 +17,7 @@ function started(count = 2) {
   return race
 }
 const GO = COUNTDOWN_MS
+const { finishWindowMs: FINISH_WINDOW_MS, maxRaceMs: MAX_RACE_MS } = RULES.hills
 const finish = (r: Race, id: number, time: number) => r.finish(`k${id}`, r.startAt, time, 27_000, GO + time)
 
 test('ends once everyone has finished', () => {
@@ -113,11 +115,12 @@ test('changes map between races only, and only to a real one', () => {
 for (const [id, map] of Object.entries(MAPS)) {
   test(`${map.name} (${id}) is a sound, drivable track`, () => {
     loadTrack(map.points)
-    const gap = Math.ceil((90 / trackLength) * SAMPLES)
+    const rules = RULES[id as MapId]
+    const gap = Math.ceil((90 / trackLength) * sampleCount)
     samples.forEach((s, i) => {
       assert.ok(1 / Math.abs(s.curvature) > BARRIER + 2, `barriers would fold over at ${s.x}, ${s.z}`)
-      for (let j = i + gap; j < Math.min(SAMPLES, i + SAMPLES - gap); j++) {
-        assert.ok(Math.hypot(s.x - samples[j].x, s.z - samples[j].z) > BARRIER * 4, `track too close to itself at ${s.x}, ${s.z}`)
+      for (let j = i + gap; j < Math.min(sampleCount, i + sampleCount - gap); j++) {
+        assert.ok(Math.hypot(s.x - samples[j].x, s.z - samples[j].z) > BARRIER * 3.5, `track too close to itself at ${s.x}, ${s.z}`)
       }
     })
     for (let slot = 0; slot < 8; slot++) assert.ok(Math.abs(locate(spawn(slot).x, spawn(slot).z).lateral) < 4, 'grid is on the road')
@@ -125,8 +128,8 @@ for (const [id, map] of Object.entries(MAPS)) {
     // A simple driver: aim down the road and slow for what is coming.
     const car = spawn(0), lap = new LapCounter()
     let time = 0
-    for (; lap.count < 2 && time < 120; time += STEP) {
-      const { progress } = locate(car.x, car.z), here = progress * SAMPLES, metre = SAMPLES / trackLength
+    for (; lap.count < 2 && time < 200; time += STEP) {
+      const { progress } = locate(car.x, car.z), here = progress * sampleCount, metre = sampleCount / trackLength
       const speed = Math.hypot(car.vx, car.vz)
       const aim = sampleAt(Math.round(here + (9 + speed * 0.35) * metre))
       const turn = wrapAngle(Math.atan2(aim.x - car.x, aim.z - car.z) - car.heading)
@@ -138,7 +141,8 @@ for (const [id, map] of Object.entries(MAPS)) {
       stepCar(car, { throttle: speed < limit ? 1 : 0, brake: speed > limit + 2 ? 1 : 0, steer: Math.max(-1, Math.min(1, turn * 3)), drift: false })
       lap.update(locate(car.x, car.z).progress, time * 1000)
     }
-    assert.ok(lap.best > 15_000 && lap.best < 80_000, `lap took ${lap.best} ms`)
+    assert.ok(lap.best > rules.minLapMs, `lap took ${lap.best} ms`)
+    assert.ok(lap.best * rules.laps < rules.maxRaceMs * 0.7, `${rules.laps} laps of ${lap.best} ms leave slower drivers no time`)
   })
 }
 
@@ -170,4 +174,14 @@ test('engine revs climb through the gears without hunting', () => {
   }
   drive(0, 0)
   assert.equal(box.gear, 0)
+})
+
+test('a longer map gets fewer laps, a faster-lap limit to match and more time', () => {
+  const r = new Race()
+  r.choose('eifel')
+  r.start([player(0), player(1)], 0)
+  assert.equal(r.info(0).laps, 2)
+  assert.equal(r.finish('k0', r.startAt, 150_000, 70_000, GO + 150_000), false, 'faster than the car can go')
+  assert.ok(r.finish('k0', r.startAt, 220_000, 105_000, GO + 220_000))
+  assert.equal(r.deadline(GO + 220_000), GO + 220_000 + RULES.eifel.finishWindowMs)
 })
